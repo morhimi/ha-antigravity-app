@@ -79,11 +79,15 @@ rest_command:
           "model": model | default('gemini-4-hydrogen-low'),
           "timeout": (timeout | default(120) | int)
         }
+        | combine({"effort": effort} if effort is defined else {})
         | combine({"json_schema": json_schema} if json_schema is defined else {})
         | combine({"conversation_id": conversation_id} if conversation_id is defined else {})
         | combine({"ephemeral": (ephemeral | bool)} if ephemeral is defined else {})
+        | combine({"disable_slash_commands": (disable_slash_commands | bool)} if disable_slash_commands is defined else {})
         | combine({"async": (async | bool)} if async is defined else {})
         | combine({"event_type": event_type} if event_type is defined else {})
+        | combine({"request_id": request_id} if request_id is defined else {})
+        | combine({"metadata": metadata} if metadata is defined else {})
         | tojson
       }}
 ```
@@ -100,7 +104,7 @@ data:
 response_variable: agy_res
 ```
 
-The clean model output is returned in `{{ agy_res['content']['response'] }}`. Single-shot API calls default to `"ephemeral": true` so frequent automations clean up after themselves and do not clutter your interactive conversation history. You can also pass `"ephemeral": false` + `"conversation_id"` for multi-turn context, `"json_schema"` for deterministic structured JSON outputs (`agy_res['content']['structured']`), or `"async": true` + `"event_type"` for non-blocking `202 Accepted` event callbacks. See the full [App Documentation (`antigravity/DOCS.md`)](./antigravity/DOCS.md) for all configuration options.
+The clean model output is returned in `{{ agy_res['content']['response'] }}`. Port `8120` is internal to the Home Assistant Docker network by default (`http://68eea963-antigravity:8120`, where `68eea963` is the repository URL hash prefix; opt in under **Network** to expose it on your LAN). Single-shot API calls default to `"ephemeral": true` so frequent automations clean up after themselves and do not clutter your interactive conversation history. You can also pass `"ephemeral": false` + `"conversation_id"` for multi-turn context, `"json_schema"` for deterministic structured JSON outputs (`agy_res['content']['structured']`), or `"async": true` + `"event_type"` for non-blocking `202 Accepted` event callbacks. See the full [App Documentation (`antigravity/DOCS.md`)](./antigravity/DOCS.md) for all configuration options and REST API schemas, or [llms.txt](./llms.txt) for a compact AI-agent reference.
 
 ### One-Click Camera / Doorbell Blueprint
 

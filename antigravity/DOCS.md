@@ -44,9 +44,67 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 
 ## Local REST API for Automations (`agy-api`)
 
-When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on port `8120` (`POST /api/generate`, `GET /api/usage`, `POST /api/conversations/compact`, `POST /api/cleanup-orphans`, and `GET /health`) so Home Assistant automations can invoke `agy --output-format json` with prompts, multimodal media files (`/media/...`), structured JSON schemas, conversation continuity, and async event callbacks.
+When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on port `8120` (internal Docker URL: `http://68eea963-antigravity:8120` — note the `68eea963` prefix is Home Assistant's hash of the repository URL, so forked or local installs use their own slug prefix; host LAN exposure is disabled by default via `8120/tcp: null` and can be enabled under **Network**). Requests are queued with a concurrency cap of `2` active inferences, a `10s` HTTP read timeout, and a `1 MiB` (`1048576` bytes) max body size.
 
-Example `configuration.yaml` setup:
+### Endpoints Overview
+
+| Method & Path | Purpose | Key Query / Body Parameters |
+| :--- | :--- | :--- |
+| `GET /health` | Liveness, auth state, defaults & CLI version | None |
+| `GET /api/usage` | Account quota usage (`agy usage --json`, 60s TTL cache) | `?refresh=true` to bypass cache |
+| `POST /api/generate` | Run text or multimodal inference (`agy -p --output-format json`) | JSON object (see schema below) |
+| `POST /api/v1/vision` | Alias for `POST /api/generate` | Same as `POST /api/generate` |
+| `POST /api/conversations/compact` | Shrink idle saved conversations (`agy conversations compact --yes`) | Optional `dry_run`, `delete_backups`, `conversation_ids` (list of UUIDs) |
+| `POST /api/cleanup-orphans` | Prune stale summaries/annotations/protobuf entries for deleted conversations | Empty body or `{}` |
+
+### `POST /api/generate` Request Parameters
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `prompt` | `string` *(required)* | — | Prompt text sent to `agy`. |
+| `files` | `string[] \| string` | `[]` | Media file paths (e.g. `/media/doorbell/clip.mp4`, `.jpg`, `.png`); automatically passes `--add-dir /media` and a native vision directive. |
+| `model` | `string` | `default_model` (`gemini-4-hydrogen-low`) | Model ID from `agy models`. |
+| `effort` | `string` | Derived from model suffix or `low` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max`. |
+| `timeout` | `int` | `default_timeout` (`120`) | Positive integer timeout in seconds (passes `--print-timeout <timeout>s`). |
+| `json_schema` | `object \| string` | `null` | JSON Schema passed via `--json-schema`; parsed JSON returned in `structured`. |
+| `conversation_id` | `string` | `null` | Existing conversation UUID to resume (`--conversation`); forces `ephemeral: false`. |
+| `ephemeral` | `bool` | `default_ephemeral` (`true`) | Clean up temporary conversation files/SQLite/protobuf state after completion (ignored when `conversation_id` is set). |
+| `disable_slash_commands` | `bool` | `true` | Pass `--disable-slash-commands` so prompts and `/media/...` paths never trigger slash-command or skill expansion. |
+| `async` | `bool` | `false` | Return `202 Accepted` immediately and fire a Home Assistant Core event on completion (automatically `true` when `event_type` is set). |
+| `event_type` | `string` | `"agy_generate_complete"` | HA event name fired in async mode (`^[A-Za-z0-9_.-]{1,128}$`). |
+| `request_id` | `string` | Random 32-hex UUID | Correlation ID echoed in the `202` response and async HA event payload. |
+| `metadata` | `object` | `null` | Arbitrary JSON object echoed into the async HA event payload. |
+
+### Response & Event JSON Shapes
+
+- **`GET /health` (`200 OK`)**:
+  `{"status": "ok", "service": "agy-api", "default_model": "...", "default_timeout": 120, "default_ephemeral": true, "authenticated": true, "agy_version": "..."}`
+- **`GET /api/usage` (`200 OK`)**:
+  `{"status": "ok", "cached": false, "fetched_at": 1796000000, "summary": "...", "groups": [...], "buckets": {"gemini-5h": {"group": "...", "name": "...", "window": "5h", "remaining_fraction": 0.73, "remaining_percent": 73.0, "reset_time": "...", "description": "..."}}}`
+- **`POST /api/generate` sync (`200 OK`)**:
+  `{"status": "success", "response": "...", "model": "...", "duration_seconds": 3.42, "ephemeral": true, "structured": {...}, "conversation_id": "...", "usage": {...}}` *(optional keys included when applicable)*
+- **`POST /api/generate` async (`202 Accepted`)**:
+  `{"status": "accepted", "async": true, "event_type": "agy_generate_complete", "request_id": "...", "model": "...", "ephemeral": true}`
+  - **Async HA event payload (`event_type`)**: On success, merges the sync result dict with `"request_id"` (and `"metadata"` if provided). On failure, emits `{"status": "error", "request_id": "...", "model": "...", "message": "...", "metadata": {...}}`.
+- **`POST /api/conversations/compact` (`200 OK`)**:
+  `{"status": "ok", "dry_run": false, "delete_backups": false, "output": "..."}`
+- **`POST /api/cleanup-orphans` (`200 OK`)**:
+  `{"status": "ok", "orphaned_conversations": 0, "removed_rows": 0, "removed_annotations": 0, "removed_proto_entries": 0}`
+
+### HTTP Status Codes
+
+| Status | Meaning |
+| :--- | :--- |
+| `200 OK` | Request completed successfully. |
+| `202 Accepted` | Async inference queued; completion will fire `event_type` in Home Assistant. |
+| `400 Bad Request` | Malformed JSON, non-object payload, missing `prompt`, or invalid field (`timeout`, `json_schema`, `ephemeral`, `disable_slash_commands`, `event_type`, `metadata`, `conversation_ids`). |
+| `404 Not Found` | Unknown route path or unknown `conversation_id`. |
+| `408 Request Timeout` | Client timed out sending headers or request body (>10s). |
+| `413 Payload Too Large` | Request body exceeded `1 MiB` (`1048576` bytes). |
+| `500 Internal Server Error` | Unhandled CLI or server error (`{"status": "error", "message": "..."}`). |
+| `504 Gateway Timeout` | `agy` inference exceeded `timeout` seconds. |
+
+### Example `configuration.yaml` Setup
 
 ```yaml
 rest_command:
@@ -126,3 +184,16 @@ All stateful data lives on `/data` and survives app restarts, container upgrades
 - `/share`, `/media`, `/backup`, `/local_apps`, `/app_configs`: Mounted for full system administration.
 
 > **Important:** Container rebuilds during App updates reset everything outside `/data` and Home Assistant mapped volumes. Always keep project workspaces under `/homeassistant` or `/data/workspace` (`~/workspace`), not in ad-hoc `/root/<folder>` paths.
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely Cause | Fix |
+| :--- | :--- | :--- |
+| Connection refused to `:8120` from another LAN host | Port `8120/tcp` is internal-only by default (`null`) | Call `http://68eea963-antigravity:8120` from HA Core, or map `8120` under App **Configuration → Network** for LAN access. |
+| `GET /health` returns `"authenticated": false` or `GET /api/usage` returns `500` (`not signed in`) | One-time Google OAuth sign-in has not been completed yet | Open **Antigravity** in the sidebar and complete the Google Account OAuth flow. |
+| `POST /api/generate` returns `404 Not Found` for `conversation_id` | Conversation was ephemeral, deleted, or never existed | Omit `conversation_id` (and set `"ephemeral": false`) to start a new persistent conversation. |
+| `POST /api/generate` returns `504 Gateway Timeout` | Long video analysis or tool turn exceeded `timeout` | Raise `timeout` in the request payload (and `rest_command` `timeout`), or switch to `"async": true` with `event_type`. |
+| New App version is not visible in Home Assistant Updates | Supervisor App Store cache has not refreshed from GitHub | Run `ha store reload` or click **Settings → Apps → App Store → ⋮ → Check for updates**. |
+| Files saved under `/root/<custom>` disappeared after App upgrade | Only `/data/*` and mapped HA volumes persist across image rebuilds | Store files under `/homeassistant` (`/config`) or `/data/workspace` (`~/workspace`). |

@@ -1,0 +1,35 @@
+# Google Antigravity (Gemini AI) — Home Assistant App (`ha-antigravity-app`)
+
+> Always-on Home Assistant App (Add-on) running Google Antigravity CLI (`agy`) on Debian 13 (`trixie`, `amd64` + `aarch64`) with S6-overlay v3 supervision, Remote Control daemon (`agy-remote`), Ingress web terminal (`ttyd` on `:8099` with live account quota display), Home Assistant native MCP (`/api/mcp`), and a local async REST API bridge (`agy-api` on `:8120`).
+
+## Canonical Docs & Files
+
+- [Full App Documentation & REST API Reference](./antigravity/DOCS.md): Configuration options, REST API schemas, status codes, HA YAML examples, persistence map, and troubleshooting.
+- [App Manifest (`antigravity/config.yaml`)](./antigravity/config.yaml): Current version, option defaults, `schema` (including active `default_model` enum), volume mappings, and `backup_exclude`.
+- [Camera/Doorbell Vision Blueprint](./blueprints/automation/antigravity_camera_vision.yaml): Ready-to-import HA automation blueprint calling `rest_command.antigravity_generate`.
+- [REST API Server (`agy-api-server.py`)](./antigravity/rootfs/usr/local/bin/agy-api-server.py): Source of truth for HTTP endpoints, request validation, ephemeral cleanup, and async HA event callbacks.
+- [Changelog](./antigravity/CHANGELOG.md): Release history.
+- [Contributor Agent Rules (`AGENTS.md`)](./AGENTS.md): Sync requirements and pre-push validation gate for repository edits.
+
+## Local REST API Quick Reference (`agy-api`)
+
+- **Internal HA Docker URL**: `http://68eea963-antigravity:8120` (`68eea963` is the repo URL hash prefix; host LAN port `8120/tcp` is disabled by default via `null` and opt-in via App Network settings).
+- **Defaults & Limits**: `default_model="gemini-4-hydrogen-low"`, `default_timeout=120`s, `default_ephemeral=true`, max concurrency `2`, max body `1 MiB` (`413`), HTTP read timeout `10s` (`408`).
+- **Endpoints**:
+  - `GET /health` -> `200` `{status, service, default_model, default_timeout, default_ephemeral, authenticated, agy_version}`
+  - `GET /api/usage` (`?refresh=true` bypasses 60s cache) -> `200` `{status, cached, fetched_at, summary, groups, buckets}`
+  - `POST /api/generate` (alias: `POST /api/v1/vision`) -> `200` sync result or `202` async acceptance
+    - Body fields: `prompt` *(required)*, `files`, `model`, `effort` (`low|medium|high|xhigh|max`), `timeout`, `json_schema`, `conversation_id`, `ephemeral`, `disable_slash_commands`, `async`, `event_type`, `request_id`, `metadata`.
+  - `POST /api/conversations/compact` -> `200` `{status, dry_run, delete_backups, output}` (optional `dry_run`, `delete_backups`, `conversation_ids`)
+  - `POST /api/cleanup-orphans` -> `200` `{status, orphaned_conversations, removed_rows, removed_annotations, removed_proto_entries}`
+- **Status Codes**: `200`, `202`, `400`, `404` (unknown route or `conversation_id`), `408`, `413`, `500`, `504`.
+
+## Configuration Options (`antigravity/config.yaml`)
+
+`instance_name`, `permission_mode` (`turbo|auto|default|request_review`), `remote_control`, `auto_update_cli`, `workspace_dir`, `api_enabled`, `api_port`, `default_model`, `default_timeout`, `default_ephemeral`, `ha_mcp_enabled`, `ha_mcp_url`, `ha_mcp_token`, `ssh_private_key`, `gemini_api_key`, `log_level`.
+
+## Persistence & Container Paths
+
+- Persistent across upgrades: `/data/bin/agy` (symlinked at `/usr/local/bin/agy`, excluded from backups via `backup_exclude: ["bin/*"]`), `/data/.gemini` (`/root/.gemini`), `/data/.ssh` (`/root/.ssh`), `/data/.local` (`/root/.local`), `/data/workspace` (`/root/workspace`).
+- Home Assistant mapped volumes: `/homeassistant` (symlinked at `/config`), `/media`, `/share`, `/backup`, `/local_apps`, `/app_configs`, `/ssl` (`ro`).
+- Non-persistent: ad-hoc paths under `/root/` outside the symlinks above reset on App rebuilds.

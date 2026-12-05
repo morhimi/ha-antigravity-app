@@ -19,6 +19,32 @@ ROOT_README = REPO_ROOT / "README.md"
 CHANGELOG_MD = APP_DIR / "CHANGELOG.md"
 API_SERVER = APP_DIR / "rootfs" / "usr" / "local" / "bin" / "agy-api-server.py"
 BLUEPRINT = REPO_ROOT / "blueprints" / "automation" / "antigravity_camera_vision.yaml"
+LLMS_TXT = REPO_ROOT / "llms.txt"
+
+
+def _extract_rest_command_yaml(markdown_text: str, label: str) -> str:
+    match = re.search(r"```yaml\n(rest_command:\n.*?)```", markdown_text, re.DOTALL)
+    if match is None:
+        raise AssertionError(f"Missing `rest_command:` YAML block in {label}")
+    return match.group(1).strip()
+
+
+def _extract_api_routes(api_server_text: str) -> set[str]:
+    routes: set[str] = set()
+    for single in re.findall(r'if path == "(/[^"]+)"', api_server_text):
+        routes.add(single)
+    for group in re.findall(r"if path in \(([^)]+)\)", api_server_text):
+        routes.update(re.findall(r'"(/[^"]+)"', group))
+    return routes
+
+
+def _extract_generate_params(api_server_text: str) -> set[str]:
+    start = api_server_text.find('if path in ("/api/generate", "/api/v1/vision")')
+    if start == -1:
+        raise AssertionError("Could not locate /api/generate route handler in agy-api-server.py")
+    end = api_server_text.find('await _send_json(\n                writer,\n                "404 Not Found"', start)
+    block = api_server_text[start:end] if end != -1 else api_server_text[start:]
+    return set(re.findall(r'data\.get\("([a-z0-9_]+)"', block))
 
 
 def _extract_top_level_block_keys(yaml_text: str, section_name: str) -> set[str]:
@@ -47,6 +73,7 @@ class TestDocsSync(unittest.TestCase):
         self.changelog_text = CHANGELOG_MD.read_text(encoding="utf-8")
         self.api_server_text = API_SERVER.read_text(encoding="utf-8")
         self.blueprint_text = BLUEPRINT.read_text(encoding="utf-8")
+        self.llms_text = LLMS_TXT.read_text(encoding="utf-8")
 
     def test_config_options_documented_and_translated(self) -> None:
         option_keys = _extract_top_level_block_keys(self.config_text, "options")
@@ -59,6 +86,7 @@ class TestDocsSync(unittest.TestCase):
         for key in sorted(schema_keys):
             self.assertIn(key, translated_keys, f"Option '{key}' missing from translations/en.yaml")
             self.assertIn(f"`{key}`", self.docs_text, f"Option '{key}' missing from antigravity/DOCS.md")
+            self.assertIn(f"`{key}`", self.llms_text, f"Option '{key}' missing from llms.txt")
 
     def test_app_display_name_synced_across_docs(self) -> None:
         name_match = re.search(r"^name:\s*(.+)$", self.config_text, re.MULTILINE)
@@ -70,6 +98,7 @@ class TestDocsSync(unittest.TestCase):
             ("antigravity/DOCS.md", self.docs_text),
             ("antigravity/README.md", self.app_readme_text),
             ("README.md", self.root_readme_text),
+            ("llms.txt", self.llms_text),
         ]:
             self.assertIn(app_name, text, f"App name '{app_name}' missing from {path_label}")
             self.assertNotIn(
@@ -99,11 +128,34 @@ class TestDocsSync(unittest.TestCase):
         self.assertIn(default_model, self.docs_text)
         self.assertIn(default_model, self.app_readme_text)
         self.assertIn(default_model, self.root_readme_text)
+        self.assertIn(default_model, self.llms_text)
         self.assertIn(default_timeout, self.docs_text)
+        self.assertIn(default_timeout, self.llms_text)
 
-        for param in ("json_schema", "conversation_id", "ephemeral", "async", "event_type"):
-            self.assertIn(f'"{param}"', self.docs_text, f"rest_command param '{param}' missing from DOCS.md")
-            self.assertIn(f'"{param}"', self.root_readme_text, f"rest_command param '{param}' missing from README.md")
+        docs_rest_cmd = _extract_rest_command_yaml(self.docs_text, "antigravity/DOCS.md")
+        readme_rest_cmd = _extract_rest_command_yaml(self.root_readme_text, "README.md")
+        self.assertEqual(
+            readme_rest_cmd,
+            docs_rest_cmd,
+            "rest_command.antigravity_generate YAML snippet drifted between README.md and antigravity/DOCS.md",
+        )
+
+        server_params = _extract_generate_params(self.api_server_text)
+        self.assertTrue(server_params, "Expected non-empty /api/generate params in agy-api-server.py")
+        for param in sorted(server_params):
+            self.assertIn(
+                f'"{param}"',
+                docs_rest_cmd,
+                f"/api/generate param '{param}' missing from rest_command YAML in DOCS.md/README.md",
+            )
+            self.assertIn(f"`{param}`", self.docs_text, f"/api/generate param '{param}' missing from DOCS.md schema")
+            self.assertIn(f"`{param}`", self.llms_text, f"/api/generate param '{param}' missing from llms.txt")
+
+        routes = _extract_api_routes(self.api_server_text)
+        self.assertTrue(routes, "Expected non-empty HTTP routes in agy-api-server.py")
+        for route in sorted(routes):
+            self.assertIn(route, self.docs_text, f"HTTP route '{route}' missing from antigravity/DOCS.md")
+            self.assertIn(route, self.llms_text, f"HTTP route '{route}' missing from llms.txt")
 
     def test_default_model_in_schema_dropdown_and_sync_helper(self) -> None:
         default_match = re.search(r'^\s+default_model:\s*"([^"]+)"', self.config_text, re.MULTILINE)
