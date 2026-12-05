@@ -174,8 +174,10 @@ class TestDocsSync(unittest.TestCase):
         self.assertFalse((REPO_ROOT / "antigravity" / "rootfs" / "etc" / "cont-init.d").exists())
         self.assertFalse((REPO_ROOT / "antigravity" / "rootfs" / "etc" / "services.d").exists())
         s6_rc = REPO_ROOT / "antigravity" / "rootfs" / "etc" / "s6-overlay" / "s6-rc.d"
+        s6_user_bundle = REPO_ROOT / "antigravity" / "rootfs" / "etc" / "s6-overlay" / "user-bundles.d" / "user"
+        self.assertFalse((s6_rc / "user").exists(), "Legacy s6-rc.d/user bundle is deprecated in s6-overlay >=3.2.3.2")
         for svc in ("init-antigravity", "ttyd", "agy-remote", "agy-api"):
-            self.assertTrue((s6_rc / "user" / "contents.d" / svc).exists(), f"Missing s6-rc user bundle entry {svc}")
+            self.assertTrue((s6_user_bundle / "contents.d" / svc).exists(), f"Missing user-bundles.d entry {svc}")
             self.assertTrue((s6_rc / svc / "type").exists(), f"Missing s6-rc type for {svc}")
 
 

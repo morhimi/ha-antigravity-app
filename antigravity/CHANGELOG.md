@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.2
+
+- Relocated the S6-overlay v3 `user` service bundle from `/etc/s6-overlay/s6-rc.d/user/contents.d/` to `/etc/s6-overlay/user-bundles.d/user/contents.d/`, eliminating the `s6-overlay >= 3.2.3.2` boot deprecation warning.
+
 ## 1.7.1
 
 - Displayed live account quota usage (5-hour and weekly remaining percentages with color-coded progress bars and reset countdowns) directly in the Antigravity sidebar Ingress welcome banner once signed in (`agy-usage-summary`), reusing the local `/api/usage` 60s cache when available and falling back to `agy usage --json`.

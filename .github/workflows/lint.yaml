@@ -275,11 +275,15 @@ jobs:
           docker exec antigravity-smoke grep -q \
             "StrictHostKeyChecking accept-new" /data/.ssh/config
 
-          # 6. Verify App/CLI versions and native S6 v3 s6-rc.d boot (no empty s6-rc.d warning)
+          # 6. Verify App/CLI versions and clean native S6 v3 boot (no empty s6-rc.d or deprecated bundle warnings)
           docker logs antigravity-smoke | grep -E "Starting Home Assistant App: Antigravity CLI v"
           docker logs antigravity-smoke | grep -E "Active Antigravity CLI \(agy\) version:"
           if docker logs antigravity-smoke 2>&1 | grep -q "source /etc/s6-overlay/s6-rc.d is empty"; then
             echo "ERROR: s6-rc.d was not picked up by s6-overlay v3"
+            exit 1
+          fi
+          if docker logs antigravity-smoke 2>&1 | grep -q "defining user bundles in /etc/s6-overlay/s6-rc.d is deprecated"; then
+            echo "ERROR: s6-overlay v3 user bundle deprecation warning detected"
             exit 1
           fi
 
