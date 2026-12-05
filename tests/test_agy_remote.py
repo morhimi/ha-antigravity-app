@@ -33,8 +33,10 @@ def _write_mock_agy(path: Path, version: str, update_marker: Path | None = None,
     if upgrade_to is not None:
         lines.extend(
             [
-                f'  printf \'#!/usr/bin/env bash\\nif [ "${{1:-}}" = "--version" ]; then echo "{upgrade_to}"; fi\\n\' '
-                f'> "{path}.new"',
+                (
+                    f'  printf \'#!/usr/bin/env bash\\nif [ "${{1:-}}" = "--version" ]; then echo "{upgrade_to}"; fi\\n\' '
+                    f'> "{path}.new"'
+                ),
                 f'  chmod +x "{path}.new"',
                 f'  mv -f "{path}.new" "{path}"',
             ]
@@ -61,9 +63,9 @@ class TestAgyRemoteLib(unittest.TestCase):
         test_case = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None:
                 if self.path.startswith("/manifests/"):
-                    body = json.dumps({"version": test_case.manifest_version}).encode("utf-8")
+                    body = json.dumps({"version": test_case.manifest_version}).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
@@ -80,7 +82,7 @@ class TestAgyRemoteLib(unittest.TestCase):
                         "done\n"
                         f'printf \'#!/usr/bin/env bash\\necho "{test_case.install_version}"\\n\' > "$dir/agy"\n'
                         'chmod +x "$dir/agy"\n'
-                    ).encode("utf-8")
+                    ).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "text/plain")
                     self.send_header("Content-Length", str(len(script)))
@@ -90,7 +92,7 @@ class TestAgyRemoteLib(unittest.TestCase):
                 self.send_response(404)
                 self.end_headers()
 
-            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
