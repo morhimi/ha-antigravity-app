@@ -1,6 +1,7 @@
 # Home Assistant App: Google Antigravity (Gemini AI)
 
 [![GitHub Release](https://img.shields.io/github/v/release/morhimi/ha-antigravity-app?label=version&logo=github)](https://github.com/morhimi/ha-antigravity-app/releases)
+[![Active Installs](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fanalytics.home-assistant.io%2Faddons.json&query=%24%5B%2768eea963_antigravity%27%5D.total&label=active%20installs&logo=home-assistant&color=41BDF5)](https://analytics.home-assistant.io/)
 [![Supports amd64 Architecture](https://img.shields.io/badge/amd64-yes-green.svg)](#)
 [![Supports aarch64 Architecture](https://img.shields.io/badge/aarch64-yes-green.svg)](#)
 [![Lint, Security & Smoke Test](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml)
