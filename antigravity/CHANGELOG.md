@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1
+
+- Updated Home Assistant CLI (`ha`) from `6.0.0` to `6.1.1`.
+- Updated `ghcr.io/home-assistant/base-debian:trixie` base image (`sha256:a7e1db1748f4`).
+
 ## 1.6.0
 
 - Synchronized `config.yaml`'s `default_model` dropdown (20 active models) and `README.md` with `agy 1.5.25`, removing deprecated `gemini-4-argon-*`, `gemini-3.8-flash-*`, and `gpt-oss-120b-medium` entries and baking `agy 1.5.25` into the App image.
