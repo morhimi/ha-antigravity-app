@@ -39,8 +39,8 @@ blueprint:
             - gemini-4-hydrogen-low
             - gemini-4-hydrogen-medium
             - gemini-4-hydrogen-high
-            - gemini-3.8-flash-low
-            - gemini-4-argon-low
+            - gemini-4-neon-low
+            - gemini-4-carbon-low
     notify_device:
       name: Mobile Device to Notify
       description: Home Assistant Companion App device that receives the notification.

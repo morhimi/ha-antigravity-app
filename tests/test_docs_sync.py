@@ -140,6 +140,43 @@ class TestDocsSync(unittest.TestCase):
         self.assertIn("action: rest_command.antigravity_generate", self.blueprint_text)
         self.assertNotIn("antigravity_vision:", self.docs_text)
 
+    def test_blueprint_structure_and_models_valid(self) -> None:
+        self.assertIn("domain: automation", self.blueprint_text)
+        for input_name in ("trigger_entity", "camera_entity", "prompt", "model", "notify_device", "cooldown_seconds"):
+            self.assertRegex(self.blueprint_text, rf"(?m)^\s+{re.escape(input_name)}:\s*$")
+
+        schema_match = re.search(r"^\s+default_model:\s*list\(([^)]+)\)", self.config_text, re.MULTILINE)
+        if schema_match is None:
+            self.fail("Missing schema.default_model list(...) in config.yaml")
+        allowed_models = set(schema_match.group(1).split("|"))
+
+        options_block = re.search(
+            r"^\s+options:\n((?:\s+-\s+[^\n]+\n)+)",
+            self.blueprint_text,
+            re.MULTILINE,
+        )
+        if options_block is None:
+            self.fail("Missing model select options in blueprint")
+        blueprint_models = re.findall(r"^\s+-\s+(\S+)\s*$", options_block.group(1), re.MULTILINE)
+        self.assertTrue(blueprint_models)
+        for model_id in blueprint_models:
+            self.assertIn(
+                model_id,
+                allowed_models,
+                f"Blueprint model '{model_id}' is not in antigravity/config.yaml schema.default_model",
+            )
+
+    def test_ha_standards_config_and_s6_v3_layout(self) -> None:
+        self.assertIn('watchdog: "http://[HOST]:[PORT:8099]/"', self.config_text)
+        self.assertIn("backup_exclude:", self.config_text)
+        self.assertIn("8120/tcp: null", self.config_text)
+        self.assertFalse((REPO_ROOT / "antigravity" / "rootfs" / "etc" / "cont-init.d").exists())
+        self.assertFalse((REPO_ROOT / "antigravity" / "rootfs" / "etc" / "services.d").exists())
+        s6_rc = REPO_ROOT / "antigravity" / "rootfs" / "etc" / "s6-overlay" / "s6-rc.d"
+        for svc in ("init-antigravity", "ttyd", "agy-remote", "agy-api"):
+            self.assertTrue((s6_rc / "user" / "contents.d" / svc).exists(), f"Missing s6-rc user bundle entry {svc}")
+            self.assertTrue((s6_rc / svc / "type").exists(), f"Missing s6-rc type for {svc}")
+
 
 if __name__ == "__main__":
     unittest.main()

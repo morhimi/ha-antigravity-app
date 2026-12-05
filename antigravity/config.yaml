@@ -1,6 +1,6 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
 name: Google Antigravity (Gemini AI)
-version: "1.6.1"
+version: "1.7.0"
 slug: antigravity
 description: >-
   Google Antigravity autonomous AI agent CLI (agy) with persistent Remote
@@ -17,10 +17,13 @@ init: false
 panel_icon: mdi:robot-outline
 panel_title: Antigravity
 startup: services
+watchdog: "http://[HOST]:[PORT:8099]/"
+backup_exclude:
+  - "bin/*"
 ports:
-  8120/tcp: 8120
+  8120/tcp: null
 ports_description:
-  8120/tcp: "Local REST API for Home Assistant Automations"
+  8120/tcp: "Local REST API (disabled on host LAN by default; HA Core connects internally)"
 map:
   - all_app_configs:rw
   - local_apps:rw

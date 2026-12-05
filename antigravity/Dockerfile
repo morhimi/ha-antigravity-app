@@ -72,9 +72,9 @@ COPY rootfs /
 # Ensure all lifecycle and helper scripts are executable
 RUN \
     chmod +x \
-        /etc/cont-init.d/* \
-        /etc/services.d/*/run \
-        /etc/services.d/*/finish \
+        /etc/s6-overlay/scripts/* \
+        /etc/s6-overlay/s6-rc.d/*/run \
+        /etc/s6-overlay/s6-rc.d/*/finish \
         /usr/local/bin/agy-*
 
 ENV \

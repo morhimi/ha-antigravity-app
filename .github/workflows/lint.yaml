@@ -48,15 +48,16 @@ jobs:
 
       - name: Run shellcheck on rootfs scripts
         run: |
-          shellcheck \
-            antigravity/rootfs/etc/cont-init.d/10-init-antigravity.sh \
-            antigravity/rootfs/etc/services.d/ttyd/run \
-            antigravity/rootfs/etc/services.d/ttyd/finish \
-            antigravity/rootfs/etc/services.d/agy-remote/run \
-            antigravity/rootfs/etc/services.d/agy-remote/finish \
-            antigravity/rootfs/etc/services.d/agy-api/run \
-            antigravity/rootfs/etc/services.d/agy-api/finish \
+          shellcheck -x \
+            antigravity/rootfs/etc/s6-overlay/scripts/init-antigravity.sh \
+            antigravity/rootfs/etc/s6-overlay/s6-rc.d/ttyd/run \
+            antigravity/rootfs/etc/s6-overlay/s6-rc.d/ttyd/finish \
+            antigravity/rootfs/etc/s6-overlay/s6-rc.d/agy-remote/run \
+            antigravity/rootfs/etc/s6-overlay/s6-rc.d/agy-remote/finish \
+            antigravity/rootfs/etc/s6-overlay/s6-rc.d/agy-api/run \
+            antigravity/rootfs/etc/s6-overlay/s6-rc.d/agy-api/finish \
             antigravity/rootfs/usr/local/bin/agy-apply-mode \
+            antigravity/rootfs/usr/local/bin/agy-remote-lib.sh \
             antigravity/rootfs/usr/local/bin/agy-terminal \
             antigravity/rootfs/usr/local/bin/agy-welcome
 
@@ -66,11 +67,13 @@ jobs:
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
             scripts/sync_models.py \
             tests/test_agy_api.py \
+            tests/test_agy_remote.py \
             tests/test_docs_sync.py
           python3 -m py_compile \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
             scripts/sync_models.py \
             tests/test_agy_api.py \
+            tests/test_agy_remote.py \
             tests/test_docs_sync.py
           python3 -m unittest discover -s tests -v
 
@@ -113,7 +116,7 @@ jobs:
           scan-ref: "./antigravity"
           format: "sarif"
           output: "trivy-config-results.sarif"
-          exit-code: "0"
+          exit-code: "1"
           severity: "CRITICAL,HIGH"
           limit-severities-for-sarif: true
           trivyignores: ".trivyignore"
@@ -268,9 +271,13 @@ jobs:
           docker exec antigravity-smoke grep -q \
             "StrictHostKeyChecking accept-new" /data/.ssh/config
 
-          # 6. Verify App and CLI versions are logged on startup
+          # 6. Verify App/CLI versions and native S6 v3 s6-rc.d boot (no empty s6-rc.d warning)
           docker logs antigravity-smoke | grep -E "Starting Home Assistant App: Antigravity CLI v"
           docker logs antigravity-smoke | grep -E "Active Antigravity CLI \(agy\) version:"
+          if docker logs antigravity-smoke 2>&1 | grep -q "source /etc/s6-overlay/s6-rc.d is empty"; then
+            echo "ERROR: s6-rc.d was not picked up by s6-overlay v3"
+            exit 1
+          fi
 
           # 7. Verify live POST /api/generate, GET /api/usage, and compact E2E with stubbed agy
           docker exec antigravity-smoke sh -c '
@@ -335,7 +342,7 @@ jobs:
           sleep 1
           docker exec antigravity-smoke mv -f /data/bin/agy.real /data/bin/agy
 
-          # 8. Verify persistence + baked-in upgrade (even when auto_update_cli=false) across restart
+          # 8. Verify persistence, pre-boot orphan pruning, and baked-in upgrade across restart
           docker exec antigravity-smoke sh -c '
             jq ".customTestKey = \"preserved\"" /data/.gemini/config/config.json > /tmp/cfg.json &&
             mv /tmp/cfg.json /data/.gemini/config/config.json &&
@@ -346,6 +353,28 @@ jobs:
             chmod +x /tmp/old-agy &&
             mv -f /tmp/old-agy /data/bin/agy
           '
+          docker exec -i antigravity-smoke python3 - <<'PY'
+          import pathlib, sqlite3
+          base = pathlib.Path("/data/.gemini/antigravity-cli")
+          live = "11111111-1111-1111-1111-111111111111"
+          ghost = "22222222-2222-2222-2222-222222222222"
+          (base / "conversations").mkdir(parents=True, exist_ok=True)
+          (base / "annotations").mkdir(parents=True, exist_ok=True)
+          (base / "conversations" / f"{live}.db").write_text("live")
+          (base / "annotations" / f"{live}.pbtxt").write_text("live")
+          (base / "annotations" / f"{ghost}.pbtxt").write_text("ghost")
+          conn = sqlite3.connect(str(base / "conversation_summaries.db"))
+          conn.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT)")
+          conn.execute("INSERT INTO conversation_summaries VALUES (?)", (live,))
+          conn.execute("INSERT INTO conversation_summaries VALUES (?)", (ghost,))
+          conn.commit()
+          conn.close()
+          def pb(cid):
+            b = cid.encode()
+            inner = b"\x0a" + bytes([len(b)]) + b
+            return b"\x0a" + bytes([len(inner)]) + inner
+          (base / "jetbox_summaries_proto.pb").write_bytes(pb(live) + pb(ghost))
+          PY
           jq 'del(.ssh_private_key)' "${cache_dir}/addons.self.options.config.cache" \
             > "${cache_dir}/tmp.cache"
           mv "${cache_dir}/tmp.cache" "${cache_dir}/addons.self.options.config.cache"
@@ -357,6 +386,14 @@ jobs:
             fi
             sleep 1
           done
+          docker logs antigravity-smoke | grep -q "Startup orphan conversation pruning:"
+          docker exec antigravity-smoke test -f \
+            /data/.gemini/antigravity-cli/annotations/11111111-1111-1111-1111-111111111111.pbtxt
+          if docker exec antigravity-smoke test -e \
+            /data/.gemini/antigravity-cli/annotations/22222222-2222-2222-2222-222222222222.pbtxt; then
+            echo "ERROR: Ghost annotation was not pruned on container boot"
+            exit 1
+          fi
           new_pub="$(docker exec antigravity-smoke cat /data/.ssh/id_ed25519.pub)"
           test "${actual_ssh_pub}" = "${new_pub}"
           docker exec antigravity-smoke jq -e \

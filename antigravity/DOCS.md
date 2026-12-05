@@ -28,7 +28,7 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 | `auto_update_cli` | `true` | Automatically update the `/data/bin/agy` binary from upstream on startup and hourly via the release manifest, and automatically restart only the `agy remote-control` daemon whenever the binary on disk is upgraded (including background self-updates). Even when `false`, `/data/bin/agy` still upgrades if a newer binary is baked into a new App image. |
 | `workspace_dir` | `"/homeassistant"` | Default working directory (`/homeassistant` is also symlinked at `/config`). |
 | `api_enabled` | `true` | Run the local HTTP REST API daemon (`agy-api`) on `api_port` for Home Assistant automations. |
-| `api_port` | `8120` | Internal TCP port for the local REST API daemon. |
+| `api_port` | `8120` | Internal TCP port for the local REST API daemon (reachable by Home Assistant Core at `http://68eea963-antigravity:8120`; disabled on the host LAN by default under **Network**). |
 | `default_model` | `"gemini-4-hydrogen-low"` | Default model used by `/api/generate` when `model` is omitted in the request payload. |
 | `default_timeout` | `120` | Default timeout (10–600 seconds) for `/api/generate` when `timeout` is omitted in the request payload. |
 | `default_ephemeral` | `true` | Automatically clean up temporary conversation artifacts (`conversations/<id>.db*`, `brain/<id>/`, `annotations/<id>.pbtxt`, `conversation_summaries.db` rows, `jetbox_summaries_proto.pb`, and `agyhub_summaries_proto.pb`) after single-shot `/api/generate` calls when `conversation_id` is omitted. |
@@ -116,7 +116,7 @@ rest:
 
 All stateful data lives on `/data` and survives app restarts, container upgrades, and Home Assistant OS updates:
 
-- `/data/bin/agy` (symlinked at `/usr/local/bin/agy`): Allows `agy` to self-update in-place without losing updates on container restart.
+- `/data/bin/agy` (symlinked at `/usr/local/bin/agy`): Allows `agy` to self-update in-place without losing updates on container restart (excluded from Home Assistant backups via `backup_exclude: ["bin/*"]` since it is automatically restored on boot).
 - `/data/.gemini` (symlinked at `/root/.gemini`): Stores OAuth tokens, `settings.json`, `mcp_config.json`, skills, rules, plugins, and conversation transcripts.
 - `/data/.ssh` (symlinked at `/root/.ssh`): Stores SSH keys and `known_hosts` for managing external hosts/routers.
 - `/data/.local` (symlinked at `/root/.local`): Preserves user-installed tools and Python packages (`~/.local/bin`).
