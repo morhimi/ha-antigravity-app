@@ -17,7 +17,6 @@ init: false
 panel_icon: mdi:robot-outline
 panel_title: Antigravity
 startup: services
-watchdog: "http://[HOST]:[PORT:8099]/"
 backup_exclude:
   - "bin/*"
 ports:

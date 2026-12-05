@@ -4,7 +4,7 @@
 
 - Migrated container lifecycle from legacy S6 v2 (`/etc/cont-init.d`, `/etc/services.d`) to native S6-overlay v3 `/etc/s6-overlay/s6-rc.d/` (`oneshot` `init-antigravity` + `longrun` `ttyd`, `agy-remote`, and `agy-api` with explicit dependencies and `#!/command/with-contenv bashio`).
 - Hardened default network exposure by setting `ports: 8120/tcp: null` in `config.yaml` (Home Assistant Core continues reaching `http://68eea963-antigravity:8120` over the internal Docker network; users who want LAN access can opt in via the App Network settings).
-- Added `watchdog: "http://[HOST]:[PORT:8099]/"` for active Supervisor HTTP health monitoring and `backup_exclude: ["bin/*"]` to exclude the ~225 MB auto-restorable `/data/bin/agy` binary from Home Assistant backups.
+- Added `backup_exclude: ["bin/*"]` to exclude the ~225 MB auto-restorable `/data/bin/agy` binary from Home Assistant backups (relying on the native Docker `HEALTHCHECK` for Supervisor Watchdog supervision).
 - Updated `blueprints/automation/antigravity_camera_vision.yaml` model selector options to replace removed `gemini-3.8-flash-low` and `gemini-4-argon-low` entries with `gemini-4-neon-low` and `gemini-4-carbon-low`.
 
 ## 1.6.1

@@ -167,7 +167,8 @@ class TestDocsSync(unittest.TestCase):
             )
 
     def test_ha_standards_config_and_s6_v3_layout(self) -> None:
-        self.assertIn('watchdog: "http://[HOST]:[PORT:8099]/"', self.config_text)
+        self.assertNotIn("watchdog:", self.config_text)
+        self.assertIn("HEALTHCHECK ", (REPO_ROOT / "antigravity" / "Dockerfile").read_text(encoding="utf-8"))
         self.assertIn("backup_exclude:", self.config_text)
         self.assertIn("8120/tcp: null", self.config_text)
         self.assertFalse((REPO_ROOT / "antigravity" / "rootfs" / "etc" / "cont-init.d").exists())
