@@ -33,10 +33,20 @@ print_banner() {
     fi
     printf "\033[1;36m------------------------------------------------------------------\033[0m\n"
     /usr/local/bin/agy remote-control status 2>&1 || true
+    if [ -f /data/.gemini/antigravity-cli/antigravity_state.pbtxt ]; then
+        printf "\033[1;36m------------------------------------------------------------------\033[0m\n"
+        printf "  Account Usage : \033[0;90mloading...\033[0m"
+        if usage_output="$(/usr/local/bin/agy-usage-summary 2>/dev/null)" && [ -n "${usage_output}" ]; then
+            printf "\r\033[2K%s\n" "${usage_output}"
+        else
+            printf "\r\033[2K  Account Usage : \033[0;33munavailable\033[0m \033[0;90m(run 'agy usage' for details)\033[0m\n"
+        fi
+    fi
     printf "\033[1;36m------------------------------------------------------------------\033[0m\n"
     printf "  Commands:\n"
     printf "    \033[1magy\033[0m                        Start interactive Antigravity TUI session\n"
     printf "    \033[1magy -c\033[0m                     Continue most recent conversation\n"
+    printf "    \033[1magy usage\033[0m                  Check account quota usage\n"
     printf "    \033[1magy remote-control status\033[0m  Check Remote Control daemon status\n"
     printf "    \033[1mha core check\033[0m              Validate Home Assistant configuration\n"
     printf "\033[1;36m==================================================================\033[0m\n\n"

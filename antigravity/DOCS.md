@@ -13,6 +13,7 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
    - Sign in with your Google Account and paste the authorization code back into the terminal.
 4. Once authenticated:
    - Your credentials are saved permanently in `/data/.gemini`.
+   - Opening **Antigravity** from the sidebar displays your current Remote Control status and live account quota usage (5-hour and weekly remaining limits with reset countdowns).
    - The background `agy-remote` service automatically launches the `agy remote-control` daemon under your configured **Instance Name** (default: `home-assistant`).
    - Open [https://antigravity.google.com/](https://antigravity.google.com/) from any browser or mobile device to connect to your `home-assistant` instance remotely.
 

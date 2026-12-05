@@ -65,15 +65,19 @@ jobs:
         run: |
           pipx run ruff check \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
+            antigravity/rootfs/usr/local/bin/agy-usage-summary \
             scripts/sync_models.py \
             tests/test_agy_api.py \
             tests/test_agy_remote.py \
+            tests/test_agy_usage_summary.py \
             tests/test_docs_sync.py
           python3 -m py_compile \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
+            antigravity/rootfs/usr/local/bin/agy-usage-summary \
             scripts/sync_models.py \
             tests/test_agy_api.py \
             tests/test_agy_remote.py \
+            tests/test_agy_usage_summary.py \
             tests/test_docs_sync.py
           python3 -m unittest discover -s tests -v
 

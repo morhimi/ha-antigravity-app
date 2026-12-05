@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.1
+
+- Displayed live account quota usage (5-hour and weekly remaining percentages with color-coded progress bars and reset countdowns) directly in the Antigravity sidebar Ingress welcome banner once signed in (`agy-usage-summary`), reusing the local `/api/usage` 60s cache when available and falling back to `agy usage --json`.
+- Added `agy usage` to the Ingress banner quick-commands list.
+
 ## 1.7.0
 
 - Migrated container lifecycle from legacy S6 v2 (`/etc/cont-init.d`, `/etc/services.d`) to native S6-overlay v3 `/etc/s6-overlay/s6-rc.d/` (`oneshot` `init-antigravity` + `longrun` `ttyd`, `agy-remote`, and `agy-api` with explicit dependencies and `#!/command/with-contenv bashio`).
