@@ -257,9 +257,10 @@ jobs:
             '.mcpServers["home-assistant"].url == "http://homeassistant:8123/api/mcp"' \
             /data/.gemini/config/mcp_config.json
 
-          # 5. Verify SSH keypair, ssh_config, and /root/.local + /root/workspace symlinks
+          # 5. Verify SSH keypair, ssh_config, tmux passthrough, and /root/.local + /root/workspace symlinks
           docker exec antigravity-smoke test -f /data/.ssh/id_ed25519
           docker exec antigravity-smoke test -f /data/.ssh/id_ed25519.pub
+          docker exec antigravity-smoke grep -q "allow-passthrough on" /data/.tmux.conf
           test "$(docker exec antigravity-smoke readlink /root/.local)" = "/data/.local"
           test "$(docker exec antigravity-smoke readlink /root/workspace)" = "/data/workspace"
           actual_ssh_pub="$(docker exec antigravity-smoke cat /data/.ssh/id_ed25519.pub)"
@@ -271,14 +272,25 @@ jobs:
           docker logs antigravity-smoke | grep -E "Starting Home Assistant App: Antigravity CLI v"
           docker logs antigravity-smoke | grep -E "Active Antigravity CLI \(agy\) version:"
 
-          # 7. Verify live POST /api/generate E2E (sync structured + async 202) with stubbed agy
+          # 7. Verify live POST /api/generate, GET /api/usage, and compact E2E with stubbed agy
           docker exec antigravity-smoke sh -c '
             mv -f /data/bin/agy /data/bin/agy.real &&
             {
               echo "#!/usr/bin/env python3"
               echo "import json, sys"
+              echo "args = sys.argv[1:]"
+              echo "if args[:2] == [\"usage\", \"--json\"]:"
+              echo "  g = [{\"name\": \"Gemini\", \"buckets\": [{\"id\": \"gemini-5h\", \"remaining_fraction\": 0.9}]}]"
+              echo "  u = {\"status\": \"SUCCESS\", \"response\": \"90%\", \"command\": {\"data\": {\"groups\": g}}}"
+              echo "  print(json.dumps(u))"
+              echo "  sys.exit(0)"
+              echo "if args[:2] == [\"conversations\", \"compact\"]:"
+              echo "  print(\"compacted\")"
+              echo "  sys.exit(0)"
+              echo "if args[:2] == [\"conversations\", \"clean\"]:"
+              echo "  sys.exit(0)"
               echo "out = {"
-              echo "  \"response\": \"E2E_OK:\" + \" \".join(sys.argv[1:]),"
+              echo "  \"response\": \"E2E_OK:\" + \" \".join(args),"
               echo "  \"structured_output\": {\"ok\": True},"
               echo "  \"conversation_id\": \"e2e-conv-1\","
               echo "  \"usage\": {\"tokens\": 10}"
@@ -287,6 +299,12 @@ jobs:
             } > /data/bin/agy &&
             chmod +x /data/bin/agy
           '
+          curl -fsS http://127.0.0.1:8120/api/usage \
+            | jq -e '.status == "ok" and .buckets["gemini-5h"].remaining_percent == 90.0'
+          curl -fsS -X POST http://127.0.0.1:8120/api/conversations/compact \
+            -H "Content-Type: application/json" \
+            -d '{"dry_run":true}' \
+            | jq -e '.status == "ok" and .dry_run == true and .output == "compacted"'
           curl -fsS -X POST http://127.0.0.1:8120/api/generate \
             -H "Content-Type: application/json" \
             -d '{

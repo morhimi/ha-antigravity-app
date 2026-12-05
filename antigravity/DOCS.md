@@ -43,7 +43,7 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 
 ## Local REST API for Automations (`agy-api`)
 
-When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on port `8120` (`POST /api/generate` and `GET /health`) so Home Assistant automations can invoke `agy --output-format json` with prompts, multimodal media files (`/media/...`), structured JSON schemas, conversation continuity, and async event callbacks.
+When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on port `8120` (`POST /api/generate`, `GET /api/usage`, `POST /api/conversations/compact`, `POST /api/cleanup-orphans`, and `GET /health`) so Home Assistant automations can invoke `agy --output-format json` with prompts, multimodal media files (`/media/...`), structured JSON schemas, conversation continuity, and async event callbacks.
 
 Example `configuration.yaml` setup:
 
@@ -80,11 +80,12 @@ The clean model response is returned in `response_variable['content']['response'
 ### Advanced REST API Features
 
 - **Structured JSON Outputs (`json_schema`)**: Pass `"json_schema": {"type": "object", "properties": {"person_detected": {"type": "boolean"}}, "required": ["person_detected"]}` in the payload to receive a parsed `"structured"` JSON object in `agy_res['content']['structured']`.
-- **Conversation Continuity (`conversation_id`) & Ephemeral Calls (`ephemeral`)**: Single-shot requests default to `"ephemeral": true` (controlled by `default_ephemeral`), cleaning up their temporary conversation database, `brain/` directory, annotation, SQLite summary rows, and protobuf summary cache entries (`jetbox_summaries_proto.pb`, `agyhub_summaries_proto.pb`) immediately after inference so frequent automations never hit `agy`'s 500-conversation cap or clutter interactive history. Pass `"ephemeral": false` to persist a new conversation and receive its `"conversation_id"`, or pass `"conversation_id"` from a previous call to resume an ongoing session (`agy --conversation <id>`, which is never treated as ephemeral).
+- **Conversation Continuity (`conversation_id`) & Ephemeral Calls (`ephemeral`)**: Single-shot requests default to `"ephemeral": true` (controlled by `default_ephemeral`), running native `agy conversations clean --yes <id>` (which also removes child subagents) plus cleanup of `conversations/<id>.db*`, `brain/<id>/`, `annotations/<id>.pbtxt`, SQLite summary rows, and protobuf summary cache entries (`jetbox_summaries_proto.pb`, `agyhub_summaries_proto.pb`) immediately after inference. Pass `"ephemeral": false` to persist a new conversation and receive its `"conversation_id"`, or pass `"conversation_id"` from a previous call to resume an ongoing session (`agy --conversation <id>`, returning HTTP `404 Not Found` if the ID does not exist).
 - **Orphaned Ghost Summary Pruning (`POST /api/cleanup-orphans`)**: On container boot (before `agy-remote` starts) and on demand via `POST http://68eea963-antigravity:8120/api/cleanup-orphans`, `agy-api` prunes stale entries in `conversation_summaries.db`, `annotations/*.pbtxt`, `jetbox_summaries_proto.pb`, and `agyhub_summaries_proto.pb` whose `conversations/<id>.db` no longer exists.
+- **Conversation Compaction (`POST /api/conversations/compact`)**: Shrinks idle saved conversations via `agy conversations compact --yes` to save storage (accepts optional `{"dry_run": true, "delete_backups": true, "conversation_ids": ["..."]}`).
 - **Slash Command Protection & Graceful Timeouts (`disable_slash_commands`, `--print-timeout`)**: REST API calls pass `--disable-slash-commands` by default so automation prompts and `/media/...` paths never accidentally expand slash commands or skills (pass `"disable_slash_commands": false` to opt back in), and pass `--print-timeout <timeout>s` so `agy` can exit cleanly and flush its `conversation_id` for ephemeral cleanup before the hard subprocess kill backstop.
 - **Non-Blocking Async Events (`async: true`)**: Pass `"async": true` and `"event_type": "agy_camera_done"` (plus optional `"request_id"` / `"metadata"`) to receive an immediate `202 Accepted` response and trigger an automation on the resulting Home Assistant event (`trigger: event`, `event_type: agy_camera_done`).
-- **Session Auth Healthcheck (`GET /health`)**: Poll `http://68eea963-antigravity:8120/health` with a REST `binary_sensor` to alert if your Google OAuth session expires:
+- **Quota Monitoring (`GET /api/usage`) & Auth Healthcheck (`GET /health`)**: Poll `http://68eea963-antigravity:8120/api/usage` (cached 60s; append `?refresh=true` to force refresh) and `/health` with Home Assistant REST sensors:
 
 ```yaml
 rest:
@@ -94,6 +95,19 @@ rest:
       - name: "Antigravity Authenticated"
         value_template: "{{ value_json.authenticated }}"
         device_class: connectivity
+  - resource: "http://68eea963-antigravity:8120/api/usage"
+    scan_interval: 300
+    sensor:
+      - name: "Antigravity Gemini 5h Quota Remaining"
+        value_template: "{{ value_json.buckets['gemini-5h'].remaining_percent }}"
+        unit_of_measurement: "%"
+        json_attributes_path: "$.buckets['gemini-5h']"
+        json_attributes:
+          - reset_time
+          - description
+      - name: "Antigravity Gemini Weekly Quota Remaining"
+        value_template: "{{ value_json.buckets['gemini-weekly'].remaining_percent }}"
+        unit_of_measurement: "%"
 ```
 
 ---

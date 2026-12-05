@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0
+
+- Synchronized `config.yaml`'s `default_model` dropdown (20 active models) and `README.md` with `agy 1.5.25`, removing deprecated `gemini-4-argon-*`, `gemini-3.8-flash-*`, and `gpt-oss-120b-medium` entries and baking `agy 1.5.25` into the App image.
+- Added `GET /api/usage` (with 60s TTL caching and `?refresh=true` bypass) backed by `agy usage --json`, exposing both structured `groups` and flattened `buckets` (`remaining_percent`, `reset_time`) for Home Assistant quota sensors.
+- Mapped unknown `conversation_id` errors (`conversation "<id>" not found`) on `POST /api/generate` and `POST /api/v1/vision` to HTTP `404 Not Found` instead of `500 Internal Server Error`.
+- Enhanced ephemeral conversation cleanup to invoke native `agy conversations clean --yes <id>` (removing child subagents) before defense-in-depth file/SQLite/protobuf cleanup, and added `POST /api/conversations/compact` (`dry_run`, `delete_backups`, optional `conversation_ids`) backed by `agy conversations compact --yes`.
+- Enabled `set -g allow-passthrough on` in the default `/data/.tmux.conf` template for Kitty graphics protocol passthrough (`AGY_CLI_GRAPHICS=kitty`) over SSH.
+
 ## 1.5.7
 
 - Synchronized `config.yaml`'s `default_model` dropdown (27 models) and `README.md` with `agy 1.5.18`, adding `gemini-4-neon-*`, `gemini-4-carbon-*`, and `gemini-pro-orchestrator-{neon,,argon}` while removing deprecated `gemini-pro-orchestrator-g1-pro`.

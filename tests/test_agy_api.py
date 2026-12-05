@@ -99,9 +99,39 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             "import json, os, pathlib, sys, time\n"
             "args = sys.argv[1:]\n"
             "if args == ['--version']:\n"
-            "    print('1.5.7')\n"
+            "    print('1.5.25')\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['usage', '--json']:\n"
+            "    ws = pathlib.Path(os.environ['AGY_WORKSPACE'])\n"
+            "    cnt_file = ws / 'usage_calls.txt'\n"
+            "    cnt = int(cnt_file.read_text()) + 1 if cnt_file.exists() else 1\n"
+            "    cnt_file.write_text(str(cnt))\n"
+            "    if (ws / 'fail_usage').exists():\n"
+            "        sys.stderr.write('not signed in\\n')\n"
+            "        sys.exit(1)\n"
+            "    print(json.dumps({\n"
+            "        'status': 'SUCCESS',\n"
+            "        'response': f'call-{cnt}',\n"
+            "        'command': {'name': 'usage', 'data': {'groups': [{'name': 'Gemini Models', 'buckets': [\n"
+            "            {'id': 'gemini-5h', 'name': 'Five Hour Limit Remaining', 'window': '5h',\n"
+            "             'remaining_fraction': 0.9012, 'reset_time': '2026-12-05T10:14:45Z'},\n"
+            "            {'id': 'gemini-weekly', 'name': 'Weekly Limit Remaining', 'window': 'weekly',\n"
+            "             'remaining_fraction': 0.82, 'reset_time': '2026-12-08T06:14:45Z'},\n"
+            "        ]}]}},\n"
+            "    }))\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['conversations', 'clean']:\n"
+            "    with open(pathlib.Path(os.environ['AGY_WORKSPACE']) / 'clean_calls.txt', 'a') as fh:\n"
+            "        fh.write(' '.join(args) + '\\n')\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['conversations', 'compact']:\n"
+            "    print('compacted:' + ' '.join(args[2:]))\n"
             "    sys.exit(0)\n"
             "prompt = args[args.index('-p') + 1] if '-p' in args else ''\n"
+            "if 'SIMULATE_CONV_NOT_FOUND' in prompt:\n"
+            "    cid = args[args.index('--conversation') + 1] if '--conversation' in args else 'missing'\n"
+            "    sys.stderr.write(f'conversation \"{cid}\" not found\\n')\n"
+            "    sys.exit(1)\n"
             "if 'SIMULATE_TIMEOUT' in prompt:\n"
             "    time.sleep(5)\n"
             "if 'SIMULATE_PRINT_TIMEOUT' in prompt:\n"
@@ -263,7 +293,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["default_timeout"], 180)
         self.assertTrue(body["default_ephemeral"])
         self.assertFalse(body["authenticated"])
-        self.assertEqual(body["agy_version"], "1.5.7")
+        self.assertEqual(body["agy_version"], "1.5.25")
 
         self.state_file.write_text("signed-in", encoding="utf-8")
         status2, body2 = await self._request("GET", "/health")
@@ -609,6 +639,10 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self._proto_ids(pb_name), [keep_cid])
             # Unrelated top-level field 2 (0x10 0x2a) must remain preserved verbatim
             self.assertTrue((self.cli_data_dir / pb_name).read_bytes().startswith(b"\x10\x2a"))
+        clean_log = (self.temp_path / "clean_calls.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(clean_log), 2)
+        for entry in clean_log:
+            self.assertTrue(entry.startswith("conversations clean --yes "))
 
     async def test_ephemeral_guard_and_validation(self) -> None:
         # 1. Explicit conversation_id is NEVER treated as ephemeral even when ephemeral=True
@@ -729,6 +763,68 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("timed out after 15 seconds", body_to["message"])
         conv_dir = self.cli_data_dir / "conversations"
         self.assertEqual(list(conv_dir.iterdir()), [])
+
+    async def test_usage_endpoint_buckets_and_caching(self) -> None:
+        status, body = await self._request("GET", "/api/usage")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "ok")
+        self.assertFalse(body["cached"])
+        self.assertEqual(body["summary"], "call-1")
+        self.assertEqual(body["buckets"]["gemini-5h"]["remaining_percent"], 90.1)
+        self.assertEqual(body["buckets"]["gemini-weekly"]["remaining_percent"], 82.0)
+
+        # Second call within TTL hits cache without invoking agy again
+        status2, body2 = await self._request("GET", "/api/usage")
+        self.assertEqual(status2, 200)
+        self.assertTrue(body2["cached"])
+        self.assertEqual(body2["summary"], "call-1")
+
+        # ?refresh=true bypasses TTL cache
+        status3, body3 = await self._request("GET", "/api/usage?refresh=true")
+        self.assertEqual(status3, 200)
+        self.assertFalse(body3["cached"])
+        self.assertEqual(body3["summary"], "call-2")
+
+        # CLI error returns 500 and does not crash server
+        (self.temp_path / "fail_usage").write_text("1", encoding="utf-8")
+        status_err, body_err = await self._request("GET", "/api/usage?refresh=true")
+        self.assertEqual(status_err, 500)
+        self.assertIn("not signed in", body_err["message"])
+
+    async def test_compact_conversations_endpoint_and_validation(self) -> None:
+        cid = str(uuid.uuid4())
+        status, body = await self._request(
+            "POST",
+            "/api/conversations/compact",
+            {"dry_run": True, "delete_backups": True, "conversation_ids": [cid]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "ok")
+        self.assertTrue(body["dry_run"])
+        self.assertTrue(body["delete_backups"])
+        self.assertIn("--yes", body["output"])
+        self.assertIn("--dry-run", body["output"])
+        self.assertIn("--delete-backups", body["output"])
+        self.assertIn(cid, body["output"])
+
+        status_bad, body_bad = await self._request(
+            "POST",
+            "/api/conversations/compact",
+            {"conversation_ids": ["not-a-uuid"]},
+        )
+        self.assertEqual(status_bad, 400)
+        self.assertIn("Invalid 'conversation_ids'", body_bad["message"])
+
+    async def test_unknown_conversation_id_returns_404(self) -> None:
+        missing_cid = str(uuid.uuid4())
+        status, body = await self._request(
+            "POST",
+            "/api/generate",
+            {"prompt": "SIMULATE_CONV_NOT_FOUND", "conversation_id": missing_cid},
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(body["status"], "error")
+        self.assertIn(missing_cid, body["message"])
 
     async def test_semaphore_limits_concurrency_to_two(self) -> None:
         results = await asyncio.gather(

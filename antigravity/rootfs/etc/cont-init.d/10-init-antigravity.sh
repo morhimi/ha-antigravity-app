@@ -229,6 +229,7 @@ if [ ! -f /data/.tmux.conf ]; then
     cat << 'EOF' > /data/.tmux.conf
 set -g default-terminal "xterm-256color"
 set -ga terminal-overrides ",*256col*:Tc"
+set -g allow-passthrough on
 set -g mouse on
 set -s set-clipboard on
 set -g history-limit 50000

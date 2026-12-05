@@ -11,11 +11,13 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable
@@ -52,6 +54,7 @@ CLI_DATA_DIR = os.environ.get("AGY_CLI_DATA_DIR") or os.path.dirname(STATE_FILE)
 HA_API_URL = os.environ.get("AGY_HA_API_URL", "http://supervisor/core/api").rstrip("/")
 MAX_BODY_BYTES = int(os.environ.get("AGY_MAX_BODY_BYTES", str(1024 * 1024)))
 HTTP_READ_TIMEOUT = float(os.environ.get("AGY_HTTP_READ_TIMEOUT", "10"))
+USAGE_CACHE_TTL = float(os.environ.get("AGY_USAGE_CACHE_TTL", "60"))
 AGY_BIN = os.environ.get("AGY_BIN") or (
     "/data/bin/agy" if os.path.exists("/data/bin/agy") else (shutil.which("agy") or "/usr/local/bin/agy")
 )
@@ -65,6 +68,7 @@ SUMMARY_TABLES = ("conversation_summaries", "conversations_fts", "conversation_p
 PROTO_SUMMARY_FILES = ("jetbox_summaries_proto.pb", "agyhub_summaries_proto.pb")
 PROTO_LOCK = threading.Lock()
 _VERSION_CACHE: tuple[str, float, str] | None = None
+_USAGE_CACHE: tuple[float, dict] | None = None
 
 
 class HttpClientError(Exception):
@@ -279,10 +283,26 @@ def _filter_proto_summary_file_sync(pb_path: str, should_remove: Callable[[str],
 
 
 def _cleanup_ephemeral_conversation_sync(conversation_id: str, cli_data_dir: str = CLI_DATA_DIR) -> bool:
-    """Remove all on-disk and SQLite traces of an ephemeral single-shot conversation."""
+    """Remove all on-disk, SQLite, and protobuf traces of an ephemeral single-shot conversation."""
     if not UUID_RE.match(conversation_id):
         logger.warning("Skipping ephemeral cleanup for non-UUID conversation_id: %r", conversation_id)
         return False
+
+    # Invoke native `agy conversations clean --yes <id>` first (agy >= 1.5.19)
+    # so any child subagents created during the turn are also removed cleanly.
+    try:
+        env = os.environ.copy()
+        env["HOME"] = "/root"
+        subprocess.run(
+            [AGY_BIN, "conversations", "clean", "--yes", conversation_id],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=env,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as err:
+        logger.debug("Native `agy conversations clean` skipped for %s: %s", conversation_id, err)
 
     conv_dir = os.path.join(cli_data_dir, "conversations")
     for suffix in (".db", ".db-wal", ".db-shm"):
@@ -430,6 +450,145 @@ def _prune_orphaned_summaries_sync(cli_data_dir: str = CLI_DATA_DIR) -> dict:
     }
 
 
+def _extract_json_dict(raw_stdout: str) -> dict | None:
+    candidates = [raw_stdout]
+    start_idx = raw_stdout.find("{")
+    end_idx = raw_stdout.rfind("}")
+    if start_idx != -1 and end_idx > start_idx:
+        sliced = raw_stdout[start_idx : end_idx + 1]
+        if sliced != raw_stdout:
+            candidates.append(sliced)
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+async def _fetch_agy_usage(force_refresh: bool = False) -> dict:
+    """Fetch account quota via `agy usage --json` (agy >= 1.5.22) with short TTL caching."""
+    global _USAGE_CACHE
+    now = time.time()
+    if not force_refresh and _USAGE_CACHE and (now - _USAGE_CACHE[0]) < USAGE_CACHE_TTL:
+        return {**_USAGE_CACHE[1], "cached": True}
+
+    env = os.environ.copy()
+    env["HOME"] = "/root"
+    cwd = WORKSPACE if os.path.isdir(WORKSPACE) else "/root"
+
+    proc = await asyncio.create_subprocess_exec(
+        AGY_BIN,
+        "usage",
+        "--json",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+    except TimeoutError as err:
+        proc.kill()
+        await proc.wait()
+        raise TimeoutError("agy usage timed out after 15 seconds") from err
+
+    raw_stdout = stdout.decode("utf-8", errors="replace").strip()
+    err_text = stderr.decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0:
+        raise RuntimeError(f"agy usage exited with code {proc.returncode}: {err_text or raw_stdout}")
+
+    parsed = _extract_json_dict(raw_stdout)
+    if parsed is None:
+        raise RuntimeError(f"Unexpected non-JSON output from `agy usage --json`: {raw_stdout[:200]}")
+
+    cmd_data = (parsed.get("command") or {}).get("data") or {}
+    groups = cmd_data.get("groups") if isinstance(cmd_data.get("groups"), list) else []
+    buckets: dict[str, dict] = {}
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        group_name = str(group.get("name", ""))
+        for bucket in group.get("buckets") or []:
+            if not isinstance(bucket, dict):
+                continue
+            bucket_id = str(bucket.get("id", "")).strip()
+            if not bucket_id:
+                continue
+            frac = bucket.get("remaining_fraction")
+            pct = round(float(frac) * 100.0, 1) if isinstance(frac, int | float) else None
+            entry: dict = {
+                "group": group_name,
+                "name": str(bucket.get("name", "")),
+                "window": str(bucket.get("window", "")),
+                "remaining_fraction": frac,
+                "remaining_percent": pct,
+                "reset_time": str(bucket.get("reset_time", "")),
+            }
+            if bucket.get("description"):
+                entry["description"] = str(bucket["description"])
+            buckets[bucket_id] = entry
+
+    result = {
+        "status": "ok",
+        "cached": False,
+        "fetched_at": int(now),
+        "summary": str(parsed.get("response", "")).strip(),
+        "groups": groups,
+        "buckets": buckets,
+    }
+    _USAGE_CACHE = (now, result)
+    return result
+
+
+async def _compact_conversations(
+    dry_run: bool = False,
+    delete_backups: bool = False,
+    conversation_ids: list[str] | None = None,
+) -> dict:
+    """Run `agy conversations compact --yes` (agy >= 1.5.20) to shrink idle saved conversations."""
+    cmd = [AGY_BIN, "conversations", "compact", "--yes"]
+    if dry_run:
+        cmd.append("--dry-run")
+    if delete_backups:
+        cmd.append("--delete-backups")
+    if conversation_ids:
+        cmd.extend(conversation_ids)
+
+    env = os.environ.copy()
+    env["HOME"] = "/root"
+    cwd = WORKSPACE if os.path.isdir(WORKSPACE) else "/root"
+
+    async with SEMAPHORE:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=cwd,
+            env=env,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        except TimeoutError as err:
+            proc.kill()
+            await proc.wait()
+            raise TimeoutError("agy conversations compact timed out after 120 seconds") from err
+
+    raw_stdout = stdout.decode("utf-8", errors="replace").strip()
+    err_text = stderr.decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0:
+        raise RuntimeError(f"agy conversations compact exited with code {proc.returncode}: {err_text or raw_stdout}")
+
+    return {
+        "status": "ok",
+        "dry_run": dry_run,
+        "delete_backups": delete_backups,
+        "output": raw_stdout,
+    }
+
+
 async def run_agy_inference(
     prompt: str,
     files: list[str],
@@ -512,6 +671,11 @@ async def run_agy_inference(
         combined_err = f"{err_text}\n{raw_stdout}".lower()
         if any(tok in combined_err for tok in ("timed out", "deadline exceeded", "print-timeout")):
             raise TimeoutError(f"agy process timed out after {timeout} seconds")
+        if conversation_id and (
+            ("conversation" in combined_err and "not found" in combined_err)
+            or ("trajectory" in combined_err and "not found" in combined_err)
+        ):
+            raise HttpClientError("404 Not Found", f"Conversation '{conversation_id}' not found")
         raise RuntimeError(f"agy exited with code {proc.returncode}: {err_text or raw_stdout}")
 
     response_text, usage_data, extra = _parse_cli_json_output(raw_stdout, expect_structured=bool(json_schema))
@@ -587,7 +751,7 @@ async def _run_async_and_emit(
             disable_slash_commands=disable_slash_commands,
         )
         event_payload = {**result, "request_id": request_id}
-    except (RuntimeError, TimeoutError, OSError, ValueError) as err:
+    except (HttpClientError, RuntimeError, TimeoutError, OSError, ValueError) as err:
         logger.exception("Async inference '%s' failed", request_id)
         event_payload = {
             "status": "error",
@@ -627,7 +791,6 @@ async def _read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, by
     if len(parts) < 2:
         return None
     method, raw_path = parts[0].upper(), parts[1]
-    path = raw_path.split("?", 1)[0]
 
     headers: dict[str, str] = {}
     while True:
@@ -657,7 +820,7 @@ async def _read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, by
         )
 
     if content_length == 0:
-        return method, path, b"{}"
+        return method, raw_path, b"{}"
 
     try:
         body = await asyncio.wait_for(reader.readexactly(content_length), timeout=HTTP_READ_TIMEOUT)
@@ -666,7 +829,7 @@ async def _read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, by
     except asyncio.IncompleteReadError as err:
         raise HttpClientError("400 Bad Request", "Incomplete request body received") from err
 
-    return method, path, body
+    return method, raw_path, body
 
 
 class AgyApiServer:
@@ -679,7 +842,9 @@ class AgyApiServer:
             parsed_req = await _read_http_request(reader)
             if parsed_req is None:
                 return
-            method, path, body = parsed_req
+            method, raw_path, body = parsed_req
+            path, _, query_str = raw_path.partition("?")
+            query_params = urllib.parse.parse_qs(query_str)
 
             # Route: Healthcheck
             if path == "/health" and method == "GET":
@@ -697,6 +862,55 @@ class AgyApiServer:
                         "agy_version": agy_version,
                     },
                 )
+                return
+
+            # Route: Account quota usage (`agy usage --json`)
+            if path == "/api/usage" and method == "GET":
+                refresh_vals = query_params.get("refresh") or []
+                force_refresh = any(v.strip().lower() in ("true", "1", "yes") for v in refresh_vals)
+                usage_info = await _fetch_agy_usage(force_refresh=force_refresh)
+                await _send_json(writer, "200 OK", usage_info)
+                return
+
+            # Route: Compact idle saved conversations (`agy conversations compact`)
+            if path == "/api/conversations/compact" and method == "POST":
+                try:
+                    data = json.loads(body.decode("utf-8", errors="replace"))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    await _send_json(writer, "400 Bad Request", {"status": "error", "message": "Invalid JSON payload"})
+                    return
+                if not isinstance(data, dict):
+                    await _send_json(
+                        writer,
+                        "400 Bad Request",
+                        {"status": "error", "message": "JSON payload must be an object"},
+                    )
+                    return
+                try:
+                    dry_run = _parse_bool_flag(data.get("dry_run"), default=False)
+                    delete_backups = _parse_bool_flag(data.get("delete_backups"), default=False)
+                except ValueError as err:
+                    await _send_json(writer, "400 Bad Request", {"status": "error", "message": str(err)})
+                    return
+                raw_ids = data.get("conversation_ids")
+                conv_ids: list[str] | None = None
+                if raw_ids is not None:
+                    if not isinstance(raw_ids, list) or not all(
+                        isinstance(cid, str) and UUID_RE.match(cid.strip()) for cid in raw_ids
+                    ):
+                        await _send_json(
+                            writer,
+                            "400 Bad Request",
+                            {"status": "error", "message": "Invalid 'conversation_ids': must be a list of UUIDs"},
+                        )
+                        return
+                    conv_ids = [cid.strip() for cid in raw_ids]
+                compact_result = await _compact_conversations(
+                    dry_run=dry_run,
+                    delete_backups=delete_backups,
+                    conversation_ids=conv_ids,
+                )
+                await _send_json(writer, "200 OK", compact_result)
                 return
 
             # Route: Prune orphaned ghost summaries & annotations
