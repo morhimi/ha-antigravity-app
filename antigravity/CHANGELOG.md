@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.1
+
+- Added automatic `github_token` validation against `https://api.github.com/user` on container startup and every 24 hours (`agy-github-auth`), withholding `GH_TOKEN`/`GITHUB_TOKEN` and the HTTPS `git` helper on HTTP `401` rejection so a stale PAT cannot break public `gh`/`git` operations.
+- Added Home Assistant persistent notifications (`antigravity_github_token_invalid` on HTTP `401`, `antigravity_github_token_expiring` when `<= 7` days remain, auto-dismissed once fixed or cleared).
+- Updated the Ingress sidebar banner (`@<login>`, expiry countdown, offline `unverified`, or `INVALID / EXPIRED`) and added `github_auth` (`valid|invalid|unverified|unconfigured`) to `GET /health`.
+
 ## 1.8.0
 
 - Added optional `github_token` (`password?`) configuration option to export `GH_TOKEN` and `GITHUB_TOKEN` across all container services (`ttyd`, `agy-remote`, `agy-api`).

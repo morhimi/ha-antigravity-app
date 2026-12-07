@@ -66,17 +66,21 @@ jobs:
         run: |
           pipx run ruff check \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
+            antigravity/rootfs/usr/local/bin/agy-github-auth \
             antigravity/rootfs/usr/local/bin/agy-usage-summary \
             scripts/sync_models.py \
             tests/test_agy_api.py \
+            tests/test_agy_github_auth.py \
             tests/test_agy_remote.py \
             tests/test_agy_usage_summary.py \
             tests/test_docs_sync.py
           python3 -m py_compile \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
+            antigravity/rootfs/usr/local/bin/agy-github-auth \
             antigravity/rootfs/usr/local/bin/agy-usage-summary \
             scripts/sync_models.py \
             tests/test_agy_api.py \
+            tests/test_agy_github_auth.py \
             tests/test_agy_remote.py \
             tests/test_agy_usage_summary.py \
             tests/test_docs_sync.py
@@ -221,10 +225,55 @@ jobs:
           # 2. Verify agy CLI binary is installed in persistent /data/bin/agy
           docker exec antigravity-smoke /usr/local/bin/agy --version
 
-          # 2b. Verify gemini_api_key, github_token, gh CLI, and git HTTPS credential helper
+          # 2b. Verify gemini_api_key + github_token validation (401 invalid on boot + 200 valid via stub)
           test "$(docker exec antigravity-smoke \
             cat /run/s6/container_environment/GEMINI_API_KEY)" = "ci-test-gemini-key"
           docker exec antigravity-smoke /usr/bin/gh --version
+          curl -fsS http://127.0.0.1:8120/health | jq -e '.github_auth == "invalid"'
+          docker logs antigravity-smoke 2>&1 | grep -q "HTTP 401"
+          for var_name in GH_TOKEN GITHUB_TOKEN; do
+            if docker exec antigravity-smoke test -e "/run/s6/container_environment/${var_name}"; then
+              echo "ERROR: ${var_name} must not be exported when GitHub rejects token (401)"
+              exit 1
+            fi
+          done
+          if docker exec antigravity-smoke git config --file /data/.gitconfig \
+            --get credential.https://github.com.helper >/dev/null 2>&1; then
+            echo "ERROR: git helper must not stay active after 401 token rejection"
+            exit 1
+          fi
+          docker exec antigravity-smoke /usr/local/bin/agy-github-auth banner | grep -q "INVALID / EXPIRED"
+          if docker logs antigravity-smoke 2>&1 | grep -q "ci-test-github-token"; then
+            echo "ERROR: github_token leaked into container logs"
+            exit 1
+          fi
+
+          # Now validate the 200 OK path against a local stub GitHub /user server inside the container
+          docker exec antigravity-smoke python3 -c '
+          import http.server, json, os, subprocess, threading
+          class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+              b = json.dumps({"login": "ci-bot"}).encode()
+              self.send_response(200)
+              self.send_header("Content-Type", "application/json")
+              self.send_header("Content-Length", str(len(b)))
+              self.end_headers()
+              self.wfile.write(b)
+            def log_message(self, *a): pass
+          srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+          threading.Thread(target=srv.serve_forever, daemon=True).start()
+          env = os.environ.copy()
+          env["AGY_GITHUB_API_URL"] = f"http://127.0.0.1:{srv.server_port}/user"
+          p = subprocess.run(
+            ["/usr/local/bin/agy-github-auth", "configure", "--token-stdin"],
+            input="ci-test-github-token", text=True, capture_output=True, env=env, check=True
+          )
+          assert p.stdout.strip() == "valid:@ci-bot", p.stdout
+          srv.shutdown()
+          srv.server_close()
+          '
+          curl -fsS http://127.0.0.1:8120/health | jq -e '.github_auth == "valid"'
+          docker exec antigravity-smoke /usr/local/bin/agy-github-auth banner | grep -q "@ci-bot"
           for var_name in GH_TOKEN GITHUB_TOKEN; do
             env_path="/run/s6/container_environment/${var_name}"
             test "$(docker exec antigravity-smoke cat "${env_path}")" = "ci-test-github-token"
@@ -239,10 +288,6 @@ jobs:
             printf "protocol=https\nhost=github.com\n\n" | /usr/bin/gh auth git-credential get
           ')"
           echo "${cred_out}" | grep -q "^password=ci-test-github-token$"
-          if docker logs antigravity-smoke 2>&1 | grep -q "ci-test-github-token"; then
-            echo "ERROR: github_token leaked into container logs"
-            exit 1
-          fi
           docker exec antigravity-smoke git config --file /data/.gitconfig user.name "CI Tester"
 
           # 3. Verify all 4 permission modes (turbo, auto, request_review, default)
@@ -479,6 +524,8 @@ jobs:
           fi
           test "$(docker exec antigravity-smoke \
             git config --file /data/.gitconfig --get user.name)" = "CI Tester"
+          docker exec antigravity-smoke \
+            jq -e '.status == "unconfigured"' /run/antigravity/github-auth-status.json
 
           docker rm -f antigravity-smoke
           rm -rf "${ssh_tmp}"

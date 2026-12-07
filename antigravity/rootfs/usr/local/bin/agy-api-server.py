@@ -50,6 +50,7 @@ DEFAULT_EPHEMERAL = _parse_bool_flag(os.environ.get("AGY_DEFAULT_EPHEMERAL", "tr
 WORKSPACE = os.environ.get("AGY_WORKSPACE", "/homeassistant")
 MEDIA_DIR = os.environ.get("AGY_MEDIA_DIR", "/media")
 STATE_FILE = os.environ.get("AGY_STATE_FILE", "/data/.gemini/antigravity-cli/antigravity_state.pbtxt")
+GITHUB_STATUS_FILE = os.environ.get("AGY_GITHUB_STATUS_FILE", "/run/antigravity/github-auth-status.json")
 CLI_DATA_DIR = os.environ.get("AGY_CLI_DATA_DIR") or os.path.dirname(STATE_FILE) or "/data/.gemini/antigravity-cli"
 HA_API_URL = os.environ.get("AGY_HA_API_URL", "http://supervisor/core/api").rstrip("/")
 MAX_BODY_BYTES = int(os.environ.get("AGY_MAX_BODY_BYTES", str(1024 * 1024)))
@@ -91,6 +92,19 @@ def _derive_effort(model: str, explicit_effort: str | None) -> str:
 
 def _is_authenticated() -> bool:
     return os.path.exists(STATE_FILE) or bool(os.environ.get("GEMINI_API_KEY"))
+
+
+def _get_github_auth_status() -> str:
+    try:
+        with open(GITHUB_STATUS_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            status = str(data.get("status", "")).strip()
+            if status in ("valid", "invalid", "unverified", "unconfigured"):
+                return status
+    except (OSError, json.JSONDecodeError):
+        pass
+    return "unconfigured"
 
 
 async def _get_agy_version() -> str:
@@ -859,6 +873,7 @@ class AgyApiServer:
                         "default_timeout": DEFAULT_TIMEOUT,
                         "default_ephemeral": DEFAULT_EPHEMERAL,
                         "authenticated": _is_authenticated(),
+                        "github_auth": _get_github_auth_status(),
                         "agy_version": agy_version,
                     },
                 )

@@ -190,17 +190,27 @@ else
 fi
 
 # 7b. Configure optional GitHub Personal Access Token (GH_TOKEN / GITHUB_TOKEN)
-gh_bin="$(command -v gh 2>/dev/null || echo '/usr/bin/gh')"
 if bashio::config.has_value 'github_token'; then
-    github_token="$(bashio::config 'github_token')"
-    printf '%s' "${github_token}" > /run/s6/container_environment/GH_TOKEN
-    printf '%s' "${github_token}" > /run/s6/container_environment/GITHUB_TOKEN
-    chmod 600 /run/s6/container_environment/GH_TOKEN /run/s6/container_environment/GITHUB_TOKEN
-    git config --file /data/.gitconfig --replace-all credential.https://github.com.helper "!${gh_bin} auth git-credential"
-    bashio::log.info "Configured GitHub authentication (GH_TOKEN / GITHUB_TOKEN and git HTTPS helper)."
+    gh_status="$(printf '%s' "$(bashio::config 'github_token')" | /usr/local/bin/agy-github-auth configure --token-stdin 2>/dev/null || echo 'error')"
+    case "${gh_status}" in
+        invalid)
+            bashio::log.warning "Configured github_token was rejected by GitHub (HTTP 401 — invalid, expired, or revoked). Update or clear github_token in App Configuration."
+            ;;
+        unverified)
+            bashio::log.warning "Configured GitHub authentication (unverified — GitHub API unreachable during startup)."
+            ;;
+        valid:*)
+            bashio::log.info "Configured GitHub authentication (${gh_status#valid:}; GH_TOKEN / GITHUB_TOKEN and git HTTPS helper)."
+            ;;
+        valid)
+            bashio::log.info "Configured GitHub authentication (GH_TOKEN / GITHUB_TOKEN and git HTTPS helper)."
+            ;;
+        *)
+            bashio::log.warning "Failed to validate configured github_token (status: ${gh_status})."
+            ;;
+    esac
 else
-    rm -f /run/s6/container_environment/GH_TOKEN /run/s6/container_environment/GITHUB_TOKEN
-    git config --file /data/.gitconfig --unset-all credential.https://github.com.helper "^!${gh_bin} auth git-credential$" 2>/dev/null || true
+    /usr/local/bin/agy-github-auth clear >/dev/null 2>&1 || true
 fi
 
 # 8. Auto-configure Home Assistant native MCP server in ~/.gemini/config/mcp_config.json

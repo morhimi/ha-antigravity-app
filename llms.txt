@@ -16,7 +16,7 @@
 - **Internal HA Docker URL**: `http://68eea963-antigravity:8120` (`68eea963` is the repo URL hash prefix; host LAN port `8120/tcp` is disabled by default via `null` and opt-in via App Network settings).
 - **Defaults & Limits**: `default_model="gemini-4-hydrogen-low"`, `default_timeout=120`s, `default_ephemeral=true`, max concurrency `2`, max body `1 MiB` (`413`), HTTP read timeout `10s` (`408`).
 - **Endpoints**:
-  - `GET /health` -> `200` `{status, service, default_model, default_timeout, default_ephemeral, authenticated, agy_version}`
+  - `GET /health` -> `200` `{status, service, default_model, default_timeout, default_ephemeral, authenticated, github_auth, agy_version}` (`github_auth`: `valid|invalid|unverified|unconfigured`)
   - `GET /api/usage` (`?refresh=true` bypasses 60s cache) -> `200` `{status, cached, fetched_at, summary, groups, buckets}`
   - `POST /api/generate` (alias: `POST /api/v1/vision`) -> `200` sync result or `202` async acceptance
     - Body fields: `prompt` *(required)*, `files`, `model`, `effort` (`low|medium|high|xhigh|max`), `timeout`, `json_schema`, `conversation_id`, `ephemeral`, `disable_slash_commands`, `async`, `event_type`, `request_id`, `metadata`.

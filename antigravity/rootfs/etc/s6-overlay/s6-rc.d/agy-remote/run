@@ -28,6 +28,7 @@ cd "${workspace_dir}" || exit 1
 source /usr/local/bin/agy-remote-lib.sh
 
 UPDATE_CHECK_INTERVAL=3600
+GITHUB_CHECK_INTERVAL=86400
 
 agy_version="$(get_bin_version "${AGY_BIN}")"
 bashio::log.info "Starting Antigravity Remote Control supervisor (instance: ${instance_name}, agy v${agy_version:-unknown})..."
@@ -41,6 +42,7 @@ trap cleanup SIGTERM SIGINT
 
 notified_unsigned=false
 last_update_check="$(date +%s)"
+last_github_check="${last_update_check}"
 daemon_bin_id=""
 daemon_ver=""
 
@@ -53,6 +55,12 @@ while true; do
     if [ "${auto_update_cli}" = "true" ] && [ $((now - last_update_check)) -ge "${UPDATE_CHECK_INTERVAL}" ]; then
         last_update_check="${now}"
         check_upstream_update
+    fi
+
+    # 2b. Re-validate active GH_TOKEN once every 24 hours to catch expiration/revocation
+    if [ $((now - last_github_check)) -ge "${GITHUB_CHECK_INTERVAL}" ]; then
+        last_github_check="${now}"
+        /usr/local/bin/agy-github-auth recheck >/dev/null 2>&1 || true
     fi
 
     # 3. Detect any on-disk binary upgrade (background self-update, manual `agy update`,

@@ -38,7 +38,7 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 | `ha_mcp_token` | *(optional)* | Long-Lived Access Token from your Home Assistant user profile for `/api/mcp`. |
 | `ssh_private_key` | *(optional)* | SSH private key for connecting to external hosts (e.g., OpenWrt APs). Accepts a file path (`/ssl/id_ed25519`), a Base64-encoded key (`base64 < ~/.ssh/id_ed25519 \| tr -d '\n'`), or a raw OpenSSH private key. If left blank, a persistent Ed25519 keypair is generated in `/data/.ssh/id_ed25519` and its public key is printed in the App startup log and Web UI banner. |
 | `gemini_api_key` | *(optional)* | Optional `GEMINI_API_KEY` if authenticating with an API key instead of OAuth. |
-| `github_token` | *(optional)* | Optional GitHub Personal Access Token exported as `GH_TOKEN` and `GITHUB_TOKEN` across container services, configuring `gh` CLI and the HTTPS `git` credential helper (`!/usr/bin/gh auth git-credential`). Recommend using a repo-scoped Fine-Grained PAT. |
+| `github_token` | *(optional)* | Optional GitHub Personal Access Token validated against GitHub on boot and every 24h. When valid (or offline/unverified), exports `GH_TOKEN` / `GITHUB_TOKEN` across container services and configures the `gh` HTTPS `git` credential helper (`!/usr/bin/gh auth git-credential`). On HTTP `401` rejection (or `<=7d` expiry), raises a Home Assistant persistent notification and sidebar alert without exporting the broken token. Recommend using a repo-scoped Fine-Grained PAT. |
 | `log_level` | `"info"` | App script log verbosity (`trace`, `debug`, `info`, `notice`, `warning`, `error`, `fatal`). |
 
 ---
@@ -79,7 +79,7 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 ### Response & Event JSON Shapes
 
 - **`GET /health` (`200 OK`)**:
-  `{"status": "ok", "service": "agy-api", "default_model": "...", "default_timeout": 120, "default_ephemeral": true, "authenticated": true, "agy_version": "..."}`
+  `{"status": "ok", "service": "agy-api", "default_model": "...", "default_timeout": 120, "default_ephemeral": true, "authenticated": true, "github_auth": "valid", "agy_version": "..."}` (`github_auth`: `"valid" | "invalid" | "unverified" | "unconfigured"`)
 - **`GET /api/usage` (`200 OK`)**:
   `{"status": "ok", "cached": false, "fetched_at": 1796000000, "summary": "...", "groups": [...], "buckets": {"gemini-5h": {"group": "...", "name": "...", "window": "5h", "remaining_fraction": 0.73, "remaining_percent": 73.0, "reset_time": "...", "description": "..."}}}`
 - **`POST /api/generate` sync (`200 OK`)**:
@@ -197,4 +197,5 @@ All stateful data lives on `/data` and survives app restarts, container upgrades
 | `POST /api/generate` returns `404 Not Found` for `conversation_id` | Conversation was ephemeral, deleted, or never existed | Omit `conversation_id` (and set `"ephemeral": false`) to start a new persistent conversation. |
 | `POST /api/generate` returns `504 Gateway Timeout` | Long video analysis or tool turn exceeded `timeout` | Raise `timeout` in the request payload (and `rest_command` `timeout`), or switch to `"async": true` with `event_type`. |
 | New App version is not visible in Home Assistant Updates | Supervisor App Store cache has not refreshed from GitHub | Run `ha store reload` or click **Settings → Apps → App Store → ⋮ → Check for updates**. |
+| `github_auth: "invalid"` / Home Assistant persistent notification about `github_token` | GitHub rejected `github_token` (`HTTP 401` — invalid, expired, or revoked), so `GH_TOKEN` was withheld | Generate a new Fine-Grained PAT on GitHub, update or clear `github_token` in App **Configuration**, and restart the app. |
 | Files saved under `/root/<custom>` disappeared after App upgrade | Only `/data/*` and mapped HA volumes persist across image rebuilds | Store files under `/homeassistant` (`/config`) or `/data/workspace` (`~/workspace`). |

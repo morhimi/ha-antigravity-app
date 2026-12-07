@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Validate optional github_token, manage s6/git credentials, and notify Home Assistant.
+
+Provides subcommands:
+  configure --token-stdin  Read token from stdin, validate against GitHub API, and apply state.
+  clear                    Remove exported tokens/helper, reset status, dismiss notifications.
+  recheck                  Re-validate the currently active GH_TOKEN (e.g., every 24h).
+  banner                   Print a concise ANSI banner line for the Ingress web terminal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_GITHUB_API_URL = "https://api.github.com/user"
+DEFAULT_HA_API_URL = "http://supervisor/core/api"
+DEFAULT_STATUS_FILE = "/run/antigravity/github-auth-status.json"
+DEFAULT_S6_ENV_DIR = "/run/s6/container_environment"
+DEFAULT_GITCONFIG_FILE = "/data/.gitconfig"
+
+INVALID_NOTIFICATION_ID = "antigravity_github_token_invalid"
+EXPIRING_NOTIFICATION_ID = "antigravity_github_token_expiring"
+EXPIRING_WARNING_DAYS = 7
+
+ANSI_RESET = "\033[0m"
+ANSI_DIM = "\033[0;90m"
+ANSI_GREEN = "\033[1;32m"
+ANSI_YELLOW = "\033[1;33m"
+ANSI_RED = "\033[1;31m"
+
+
+def _default_gh_bin() -> str:
+    return os.environ.get("AGY_GH_BIN") or shutil.which("gh") or "/usr/bin/gh"
+
+
+def parse_expiration_days(
+    header_val: str | None,
+    now: dt.datetime | None = None,
+) -> tuple[str | None, int | None]:
+    """Parse GitHub's `github-authentication-token-expiration` header into ISO date + days left."""
+    if not header_val:
+        return None, None
+    raw = header_val.strip()
+    if not raw:
+        return None, None
+
+    parsed_dt: dt.datetime | None = None
+    for fmt in ("%Y-%m-%d %H:%M:%S %Z", "%Y-%m-%d %H:%M:%S"):
+        try:
+            parsed_dt = dt.datetime.strptime(raw, fmt).replace(tzinfo=dt.UTC)
+            break
+        except ValueError:
+            continue
+
+    if parsed_dt is None:
+        try:
+            parsed_dt = dt.datetime.fromisoformat(raw)
+        except ValueError:
+            return raw, None
+        if parsed_dt.tzinfo is None:
+            parsed_dt = parsed_dt.replace(tzinfo=dt.UTC)
+
+    current_time = now if now is not None else dt.datetime.now(dt.UTC)
+    remaining_seconds = (parsed_dt - current_time).total_seconds()
+    days_left = max(0, int(remaining_seconds // 86400)) if remaining_seconds >= 0 else -1
+    return parsed_dt.astimezone(dt.UTC).strftime("%Y-%m-%d"), days_left
+
+
+def _read_header(headers: object, name: str) -> str | None:
+    if headers is None:
+        return None
+    getter = getattr(headers, "get", None)
+    if callable(getter):
+        val = getter(name)
+        return str(val) if val is not None else None
+    return None
+
+
+def validate_github_token(
+    token: str,
+    api_url: str | None = None,
+    timeout: float = 8.0,
+    now: dt.datetime | None = None,
+) -> dict:
+    """Validate a GitHub PAT against `/user` without leaking the token in return values."""
+    target_url = (api_url or os.environ.get("AGY_GITHUB_API_URL") or DEFAULT_GITHUB_API_URL).strip()
+    req = urllib.request.Request(
+        target_url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "ha-antigravity-app",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw_body = resp.read().decode(errors="replace")
+            exp_header = _read_header(resp.headers, "github-authentication-token-expiration")
+            expires_at, expires_in_days = parse_expiration_days(exp_header, now=now)
+            login = ""
+            try:
+                body_json = json.loads(raw_body)
+                if isinstance(body_json, dict):
+                    login = str(body_json.get("login", "") or "").strip()
+            except json.JSONDecodeError:
+                pass
+            result: dict = {"status": "valid", "login": login}
+            if expires_at is not None:
+                result["expires_at"] = expires_at
+            if expires_in_days is not None:
+                result["expires_in_days"] = expires_in_days
+            return result
+    except urllib.error.HTTPError as err:
+        try:
+            exp_header = _read_header(err.headers, "github-authentication-token-expiration")
+            expires_at, expires_in_days = parse_expiration_days(exp_header, now=now)
+            if err.code == 401:
+                return {
+                    "status": "invalid",
+                    "http_status": 401,
+                    "message": "GitHub rejected github_token (HTTP 401 — invalid, expired, or revoked)",
+                }
+            if err.code == 403:
+                result = {"status": "valid", "login": "", "limited_scope": True}
+                if expires_at is not None:
+                    result["expires_at"] = expires_at
+                if expires_in_days is not None:
+                    result["expires_in_days"] = expires_in_days
+                return result
+            return {
+                "status": "unverified",
+                "http_status": err.code,
+                "message": f"GitHub API returned HTTP {err.code} during validation",
+            }
+        finally:
+            err.close()
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return {
+            "status": "unverified",
+            "message": "Could not reach GitHub API during validation",
+        }
+
+
+def notify_ha(
+    action: str,
+    payload: dict,
+    ha_api_url: str | None = None,
+    supervisor_token: str | None = None,
+) -> bool:
+    """Create or dismiss a Home Assistant persistent notification via Supervisor."""
+    token = (
+        supervisor_token
+        if supervisor_token is not None
+        else os.environ.get("SUPERVISOR_TOKEN", "")
+    ).strip()
+    if not token:
+        return False
+
+    base_url = (ha_api_url or os.environ.get("AGY_HA_API_URL") or DEFAULT_HA_API_URL).rstrip("/")
+    url = f"{base_url}/services/persistent_notification/{action}"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            resp.read()
+        return True
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def _write_secret_file(path: Path, value: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(value, encoding="utf-8")
+    os.chmod(path, 0o600)
+
+
+def _remove_env_tokens(env_dir: Path) -> None:
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        try:
+            (env_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _set_git_helper(gitconfig_file: Path, gh_bin: str) -> None:
+    gitconfig_file.parent.mkdir(parents=True, exist_ok=True)
+    if not gitconfig_file.exists():
+        gitconfig_file.touch()
+    subprocess.run(
+        [
+            "git",
+            "config",
+            "--file",
+            str(gitconfig_file),
+            "--replace-all",
+            "credential.https://github.com.helper",
+            f"!{gh_bin} auth git-credential",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _unset_git_helper(gitconfig_file: Path, gh_bin: str) -> None:
+    if not gitconfig_file.exists():
+        return
+    subprocess.run(
+        [
+            "git",
+            "config",
+            "--file",
+            str(gitconfig_file),
+            "--unset-all",
+            "credential.https://github.com.helper",
+            f"^!{gh_bin} auth git-credential$",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _write_status_file(status_file: Path, data: dict) -> None:
+    status_file.parent.mkdir(parents=True, exist_ok=True)
+    status_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.chmod(status_file, 0o644)
+
+
+def apply_token_state(
+    token: str | None,
+    *,
+    api_url: str | None = None,
+    ha_api_url: str | None = None,
+    supervisor_token: str | None = None,
+    status_file: Path | None = None,
+    s6_env_dir: Path | None = None,
+    gitconfig_file: Path | None = None,
+    gh_bin: str | None = None,
+    now: dt.datetime | None = None,
+) -> dict:
+    """Validate optional token (or clear when empty), update env/gitconfig/status, and notify HA."""
+    resolved_status = status_file or Path(os.environ.get("AGY_GITHUB_STATUS_FILE") or DEFAULT_STATUS_FILE)
+    resolved_env_dir = s6_env_dir or Path(os.environ.get("AGY_S6_ENV_DIR") or DEFAULT_S6_ENV_DIR)
+    resolved_gitconfig = gitconfig_file or Path(os.environ.get("AGY_GITCONFIG_FILE") or DEFAULT_GITCONFIG_FILE)
+    resolved_gh = gh_bin or _default_gh_bin()
+
+    if not token:
+        _remove_env_tokens(resolved_env_dir)
+        _unset_git_helper(resolved_gitconfig, resolved_gh)
+        result = {"status": "unconfigured"}
+        _write_status_file(resolved_status, result)
+        notify_ha(
+            "dismiss",
+            {"notification_id": INVALID_NOTIFICATION_ID},
+            ha_api_url=ha_api_url,
+            supervisor_token=supervisor_token,
+        )
+        notify_ha(
+            "dismiss",
+            {"notification_id": EXPIRING_NOTIFICATION_ID},
+            ha_api_url=ha_api_url,
+            supervisor_token=supervisor_token,
+        )
+        return result
+
+    check_time = now if now is not None else dt.datetime.now(dt.UTC)
+    result = validate_github_token(token, api_url=api_url, now=check_time)
+    result["checked_at"] = int(check_time.timestamp())
+    _write_status_file(resolved_status, result)
+
+    if result["status"] == "invalid":
+        _remove_env_tokens(resolved_env_dir)
+        _unset_git_helper(resolved_gitconfig, resolved_gh)
+        notify_ha(
+            "dismiss",
+            {"notification_id": EXPIRING_NOTIFICATION_ID},
+            ha_api_url=ha_api_url,
+            supervisor_token=supervisor_token,
+        )
+        notify_ha(
+            "create",
+            {
+                "notification_id": INVALID_NOTIFICATION_ID,
+                "title": "Antigravity: Invalid or Expired GitHub Token",
+                "message": (
+                    "The configured `github_token` in **Google Antigravity (Gemini AI)** was "
+                    "rejected by GitHub (HTTP 401 — invalid, expired, or revoked), so "
+                    "`GH_TOKEN` was not exported. Update or clear `github_token` under "
+                    "**Settings → Apps → Google Antigravity (Gemini AI) → Configuration** "
+                    "and restart the app."
+                ),
+            },
+            ha_api_url=ha_api_url,
+            supervisor_token=supervisor_token,
+        )
+        return result
+
+    _write_secret_file(resolved_env_dir / "GH_TOKEN", token)
+    _write_secret_file(resolved_env_dir / "GITHUB_TOKEN", token)
+    _set_git_helper(resolved_gitconfig, resolved_gh)
+    notify_ha(
+        "dismiss",
+        {"notification_id": INVALID_NOTIFICATION_ID},
+        ha_api_url=ha_api_url,
+        supervisor_token=supervisor_token,
+    )
+
+    days_left = result.get("expires_in_days")
+    if result["status"] == "valid" and isinstance(days_left, int) and 0 <= days_left <= EXPIRING_WARNING_DAYS:
+        exp_date = result.get("expires_at", "soon")
+        notify_ha(
+            "create",
+            {
+                "notification_id": EXPIRING_NOTIFICATION_ID,
+                "title": "Antigravity: GitHub Token Expiring Soon",
+                "message": (
+                    f"The configured `github_token` for **Google Antigravity (Gemini AI)** "
+                    f"expires in {days_left} day(s) ({exp_date}). Rotate it in App "
+                    "Configuration before it stops working."
+                ),
+            },
+            ha_api_url=ha_api_url,
+            supervisor_token=supervisor_token,
+        )
+    else:
+        notify_ha(
+            "dismiss",
+            {"notification_id": EXPIRING_NOTIFICATION_ID},
+            ha_api_url=ha_api_url,
+            supervisor_token=supervisor_token,
+        )
+
+    return result
+
+
+def format_banner_line(status_data: dict, use_color: bool = True) -> str:
+    """Render a compact status line for `agy-welcome` without exposing any secret."""
+    status = str(status_data.get("status", "")).strip()
+    if not status or status == "unconfigured":
+        return ""
+
+    if status == "invalid":
+        if use_color:
+            return (
+                f"  GitHub Auth   : {ANSI_RED}INVALID / EXPIRED{ANSI_RESET} "
+                f"{ANSI_DIM}(update 'github_token' in App Config){ANSI_RESET}"
+            )
+        return "  GitHub Auth   : INVALID / EXPIRED (update 'github_token' in App Config)"
+
+    if status == "unverified":
+        if use_color:
+            return f"  GitHub Auth   : {ANSI_YELLOW}configured (unverified — GitHub unreachable){ANSI_RESET}"
+        return "  GitHub Auth   : configured (unverified — GitHub unreachable)"
+
+    login = str(status_data.get("login", "") or "").strip()
+    days_left = status_data.get("expires_in_days")
+    expiry_suffix = ""
+    if isinstance(days_left, int) and 0 <= days_left <= EXPIRING_WARNING_DAYS:
+        expiry_suffix = (
+            f" {ANSI_YELLOW}(expires in {days_left}d){ANSI_RESET}"
+            if use_color
+            else f" (expires in {days_left}d)"
+        )
+
+    if login:
+        main_text = (
+            f"{ANSI_GREEN}authenticated as @{login}{ANSI_RESET}"
+            if use_color
+            else f"authenticated as @{login}"
+        )
+    else:
+        main_text = f"{ANSI_GREEN}configured{ANSI_RESET}" if use_color else "configured"
+
+    return f"  GitHub Auth   : {main_text} (gh + git HTTPS){expiry_suffix}"
+
+
+def _read_status_file(status_file: Path) -> dict:
+    try:
+        raw = status_file.read_text(encoding="utf-8")
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Manage optional GitHub PAT authentication.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    cfg_parser = subparsers.add_parser("configure", help="Validate and apply token from stdin.")
+    cfg_parser.add_argument("--token-stdin", action="store_true", required=True)
+
+    subparsers.add_parser("clear", help="Remove exported GitHub tokens and git helper.")
+    subparsers.add_parser("recheck", help="Re-validate active GH_TOKEN in container env.")
+    subparsers.add_parser("banner", help="Print status banner line if configured.")
+
+    args = parser.parse_args(argv)
+    status_file = Path(os.environ.get("AGY_GITHUB_STATUS_FILE") or DEFAULT_STATUS_FILE)
+    s6_env_dir = Path(os.environ.get("AGY_S6_ENV_DIR") or DEFAULT_S6_ENV_DIR)
+
+    if args.command == "configure":
+        token = sys.stdin.read().strip()
+        result = apply_token_state(token or None)
+        status = result.get("status", "unconfigured")
+        login = result.get("login", "")
+        if status == "valid" and login:
+            sys.stdout.write(f"valid:@{login}\n")
+        else:
+            sys.stdout.write(f"{status}\n")
+        if status == "invalid":
+            sys.stderr.write(result.get("message", "GitHub token rejected") + "\n")
+        return 0
+
+    if args.command == "clear":
+        apply_token_state(None)
+        return 0
+
+    if args.command == "recheck":
+        token_path = s6_env_dir / "GH_TOKEN"
+        try:
+            active_token = token_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return 0
+        if active_token:
+            apply_token_state(active_token)
+        return 0
+
+    if args.command == "banner":
+        line = format_banner_line(_read_status_file(status_file), use_color=True)
+        if line:
+            sys.stdout.write(line + "\n")
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

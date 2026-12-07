@@ -61,6 +61,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.cli_data_dir = self.temp_path / "cli_data"
         self.cli_data_dir.mkdir()
         self.state_file = self.cli_data_dir / "antigravity_state.pbtxt"
+        self.github_status_file = self.temp_path / "github-auth-status.json"
         self.mock_agy = self.temp_path / "mock-agy"
 
         self.received_events: list[tuple[str, str, dict]] = []
@@ -213,6 +214,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         os.environ["AGY_WORKSPACE"] = str(self.temp_path)
         os.environ["AGY_MEDIA_DIR"] = str(self.media_dir)
         os.environ["AGY_STATE_FILE"] = str(self.state_file)
+        os.environ["AGY_GITHUB_STATUS_FILE"] = str(self.github_status_file)
         os.environ["AGY_CLI_DATA_DIR"] = str(self.cli_data_dir)
         os.environ["AGY_DEFAULT_EPHEMERAL"] = "true"
         os.environ["AGY_HA_API_URL"] = f"http://127.0.0.1:{ha_port}/api"
@@ -293,12 +295,20 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["default_timeout"], 180)
         self.assertTrue(body["default_ephemeral"])
         self.assertFalse(body["authenticated"])
+        self.assertEqual(body["github_auth"], "unconfigured")
         self.assertEqual(body["agy_version"], "1.5.25")
 
         self.state_file.write_text("signed-in", encoding="utf-8")
+        self.github_status_file.write_text('{"status": "valid", "login": "octo-ha"}', encoding="utf-8")
         status2, body2 = await self._request("GET", "/health")
         self.assertEqual(status2, 200)
         self.assertTrue(body2["authenticated"])
+        self.assertEqual(body2["github_auth"], "valid")
+
+        self.github_status_file.write_text('{"status": "invalid"}', encoding="utf-8")
+        status3, body3 = await self._request("GET", "/health")
+        self.assertEqual(status3, 200)
+        self.assertEqual(body3["github_auth"], "invalid")
 
     async def test_generate_json_extraction_usage_conversation_and_multimodal_directive(self) -> None:
         status, body = await self._request(
