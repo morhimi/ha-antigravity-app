@@ -281,6 +281,13 @@ class TestDocsSync(unittest.TestCase):
                     f"Environment-specific token '{token}' found in generic default {default_file}",
                 )
 
+    def test_readmes_use_static_github_badges_not_shields_io(self) -> None:
+        badge_prefix = "https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/"
+        for label, text in (("README.md", self.root_readme_text), ("antigravity/README.md", self.app_readme_text)):
+            self.assertNotIn("img.shields.io", text, f"Slow dynamic img.shields.io badge left in {label}")
+            self.assertIn(f"{badge_prefix}version.svg", text, f"Missing static version badge in {label}")
+            self.assertIn(f"{badge_prefix}active-installs.svg", text, f"Missing static installs badge in {label}")
+
 
 if __name__ == "__main__":
     unittest.main()

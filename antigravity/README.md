@@ -1,9 +1,9 @@
 # Home Assistant App: Google Antigravity (Gemini AI)
 
-[![GitHub Release](https://img.shields.io/github/v/release/morhimi/ha-antigravity-app?label=version&logo=github)](https://github.com/morhimi/ha-antigravity-app/releases)
-[![Active Installs](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fanalytics.home-assistant.io%2Faddons.json&query=%24%5B%2768eea963_antigravity%27%5D.total&label=active%20installs&logo=home-assistant&color=41BDF5)](https://analytics.home-assistant.io/)
-[![Supports amd64 Architecture](https://img.shields.io/badge/amd64-yes-green.svg)](#)
-[![Supports aarch64 Architecture](https://img.shields.io/badge/aarch64-yes-green.svg)](#)
+[![GitHub Release](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/version.svg)](https://github.com/morhimi/ha-antigravity-app/releases)
+[![Active Installs](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/active-installs.svg)](https://analytics.home-assistant.io/)
+[![Supports amd64 Architecture](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/amd64.svg)](#)
+[![Supports aarch64 Architecture](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/aarch64.svg)](#)
 [![Lint, Security & Smoke Test](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml)
 
 Run the **Google Antigravity CLI (`agy`)** 24/7 on your Home Assistant server with native **Remote Control**, a **local Gemini REST API**, and an integrated **Home Assistant Ingress Web Terminal**.

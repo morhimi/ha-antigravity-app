@@ -1,0 +1,68 @@
+name: Update Static Badges
+
+on:
+  schedule:
+    - cron: "15 5 * * *"
+  workflow_run:
+    workflows:
+      - "Builder"
+    types:
+      - completed
+  workflow_dispatch:
+
+concurrency:
+  group: badges-${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-badges:
+    name: Generate & push static SVG badges
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Generate and publish badges to orphan badges branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="$(awk -F'"' '/^version:/{print $2}' antigravity/config.yaml)"
+          installs="$(
+            curl -fsSL --max-time 15 https://analytics.home-assistant.io/addons.json \
+              | jq -r '."68eea963_antigravity".total // empty' 2>/dev/null || true
+          )"
+
+          badges_dir="$(mktemp -d)"
+          if git fetch origin badges:badges 2>/dev/null; then
+            git worktree add "${badges_dir}" badges
+          else
+            git -C "${badges_dir}" init
+            git -C "${badges_dir}" checkout --orphan badges
+            git -C "${badges_dir}" remote add origin \
+              "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          fi
+
+          args=(--out-dir "${badges_dir}" --version "v${version}")
+          if [[ -n "${installs}" ]]; then
+            args+=(--installs "${installs}")
+          fi
+          python3 scripts/generate_badges.py "${args[@]}"
+
+          cd "${badges_dir}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- *.svg
+          if git diff --cached --quiet; then
+            echo "No badge changes to publish."
+            exit 0
+          fi
+          git commit -m "chore(badges): update static SVG badges (v${version})"
+          git push origin badges

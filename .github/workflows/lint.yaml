@@ -70,6 +70,7 @@ jobs:
             antigravity/rootfs/usr/local/bin/agy-sync-defaults \
             antigravity/rootfs/usr/local/bin/agy-usage-summary \
             antigravity/rootfs/opt/antigravity/defaults/skills/home-assistant-core-admin/scripts/ha_ws.py \
+            scripts/generate_badges.py \
             scripts/sync_models.py \
             tests/test_agy_api.py \
             tests/test_agy_github_auth.py \
@@ -77,6 +78,7 @@ jobs:
             tests/test_agy_sync_defaults.py \
             tests/test_agy_usage_summary.py \
             tests/test_docs_sync.py \
+            tests/test_generate_badges.py \
             tests/test_ha_ws.py
           python3 -m py_compile \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
@@ -84,6 +86,7 @@ jobs:
             antigravity/rootfs/usr/local/bin/agy-sync-defaults \
             antigravity/rootfs/usr/local/bin/agy-usage-summary \
             antigravity/rootfs/opt/antigravity/defaults/skills/home-assistant-core-admin/scripts/ha_ws.py \
+            scripts/generate_badges.py \
             scripts/sync_models.py \
             tests/test_agy_api.py \
             tests/test_agy_github_auth.py \
@@ -91,6 +94,7 @@ jobs:
             tests/test_agy_sync_defaults.py \
             tests/test_agy_usage_summary.py \
             tests/test_docs_sync.py \
+            tests/test_generate_badges.py \
             tests/test_ha_ws.py
           python3 -m unittest discover -s tests -v
 
