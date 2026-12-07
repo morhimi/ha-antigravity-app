@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0
+
+- Added built-in, generic Antigravity Home Assistant defaults synced safely into `/data/.gemini/config/` on startup via SHA-256 manifest tracking (`.bundled-defaults.sha256`, preserving user-modified rules/skills across upgrades):
+  - Global always-on rule `rules/home-assistant-environment.md` (container persistence paths, Supervisor/Core/WebSocket/MCP control planes, `check_config` & `/template` validation invariants).
+  - Skill `home-assistant-core-admin` + zero-dependency Python 3 stdlib WebSocket client `scripts/ha_ws.py` (registries, Lovelace, traces, domain reload nuances, stale-entity safety checklist).
+  - Skill `home-assistant-antigravity-api` (dynamic `/addons/self/info` hostname discovery, canonical `rest_command` template, timeout/ephemeral tuning, quota sensors, maintenance endpoints).
+  - Skill `home-assistant-recorder-optimization` (read-only SQLite audit queries, safe `recorder.purge` / `purge_entities`, and `recorder/adjust_sum_statistics` spike repair).
+
 ## 1.8.1
 
 - Added automatic `github_token` validation against `https://api.github.com/user` on container startup and every 24 hours (`agy-github-auth`), withholding `GH_TOKEN`/`GITHUB_TOKEN` and the HTTPS `git` helper on HTTP `401` rejection so a stale PAT cannot break public `gh`/`git` operations.

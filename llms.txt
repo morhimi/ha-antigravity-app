@@ -31,5 +31,6 @@
 ## Persistence & Container Paths
 
 - Persistent across upgrades: `/data/bin/agy` (symlinked at `/usr/local/bin/agy`, excluded from backups via `backup_exclude: ["bin/*"]`), `/data/.gemini` (`/root/.gemini`), `/data/.ssh` (`/root/.ssh`), `/data/.local` (`/root/.local`), `/data/workspace` (`/root/workspace`).
+- Built-in defaults synced safely via `.bundled-defaults.sha256`: `/opt/antigravity/defaults/` -> `/data/.gemini/config/{rules/home-assistant-environment.md,skills/home-assistant-core-admin(+scripts/ha_ws.py),skills/home-assistant-antigravity-api,skills/home-assistant-recorder-optimization}` (user-modified files preserved).
 - Home Assistant mapped volumes: `/homeassistant` (symlinked at `/config`), `/media`, `/share`, `/backup`, `/local_apps`, `/app_configs`, `/ssl` (`ro`).
 - Non-persistent: ad-hoc paths under `/root/` outside the symlinks above reset on App rebuilds.

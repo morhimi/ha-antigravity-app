@@ -177,7 +177,7 @@ rest:
 All stateful data lives on `/data` and survives app restarts, container upgrades, and Home Assistant OS updates:
 
 - `/data/bin/agy` (symlinked at `/usr/local/bin/agy`): Allows `agy` to self-update in-place without losing updates on container restart (excluded from Home Assistant backups via `backup_exclude: ["bin/*"]` since it is automatically restored on boot).
-- `/data/.gemini` (symlinked at `/root/.gemini`): Stores OAuth tokens, `settings.json`, `mcp_config.json`, skills, rules, plugins, and conversation transcripts.
+- `/data/.gemini` (symlinked at `/root/.gemini`): Stores OAuth tokens, `settings.json`, `mcp_config.json`, skills, rules, plugins, and conversation transcripts. On startup, generic Home Assistant defaults from `/opt/antigravity/defaults/` (`rules/home-assistant-environment.md`, `skills/home-assistant-core-admin/` with `scripts/ha_ws.py`, `skills/home-assistant-antigravity-api/`, and `skills/home-assistant-recorder-optimization/`) are synced into `/data/.gemini/config/` via `/data/.gemini/config/.bundled-defaults.sha256`—unmodified files upgrade automatically while user edits and custom rules/skills are preserved untouched.
 - `/data/.ssh` (symlinked at `/root/.ssh`): Stores SSH keys and `known_hosts` for managing external hosts/routers.
 - `/data/.local` (symlinked at `/root/.local`): Preserves user-installed tools and Python packages (`~/.local/bin`).
 - `/data/workspace` (symlinked at `/root/workspace`): Persistent general-purpose workspace directory inside `/root`.

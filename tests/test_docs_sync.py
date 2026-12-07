@@ -5,6 +5,7 @@ the Blueprint, and agy-api-server.py stay synchronized across releases.
 """
 
 import importlib.util
+import os
 import re
 import unittest
 from pathlib import Path
@@ -231,6 +232,54 @@ class TestDocsSync(unittest.TestCase):
         for svc in ("init-antigravity", "ttyd", "agy-remote", "agy-api"):
             self.assertTrue((s6_user_bundle / "contents.d" / svc).exists(), f"Missing user-bundles.d entry {svc}")
             self.assertTrue((s6_rc / svc / "type").exists(), f"Missing s6-rc type for {svc}")
+
+    def test_bundled_defaults_frontmatter_generic_and_synced(self) -> None:
+        defaults_root = REPO_ROOT / "antigravity" / "rootfs" / "opt" / "antigravity" / "defaults"
+        rule_file = defaults_root / "rules" / "home-assistant-environment.md"
+        self.assertTrue(rule_file.is_file(), f"Missing bundled global rule: {rule_file}")
+        rule_lines = rule_file.read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(rule_lines), 50, "Global always_on rule should stay concise (<= 50 lines)")
+        rule_text = "\n".join(rule_lines)
+        self.assertRegex(rule_text, r"(?m)^trigger:\s*always_on\s*$")
+        self.assertRegex(rule_text, r"(?m)^description:\s*.+$")
+
+        expected_skills = (
+            "home-assistant-core-admin",
+            "home-assistant-antigravity-api",
+            "home-assistant-recorder-optimization",
+        )
+        for skill_name in expected_skills:
+            skill_md = defaults_root / "skills" / skill_name / "SKILL.md"
+            self.assertTrue(skill_md.is_file(), f"Missing bundled skill: {skill_md}")
+            skill_text = skill_md.read_text(encoding="utf-8")
+            self.assertRegex(skill_text, rf"(?m)^name:\s*{re.escape(skill_name)}\s*$")
+            self.assertRegex(skill_text, r"(?m)^description:\s*(?:>-|\S.+)$")
+
+        ha_ws_script = defaults_root / "skills" / "home-assistant-core-admin" / "scripts" / "ha_ws.py"
+        self.assertTrue(ha_ws_script.is_file(), f"Missing {ha_ws_script}")
+        self.assertTrue(os.access(ha_ws_script, os.X_OK), f"{ha_ws_script} must be executable")
+
+        api_skill_text = (defaults_root / "skills" / "home-assistant-antigravity-api" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        for param in sorted(_extract_generate_params(self.api_server_text)):
+            self.assertIn(
+                f'"{param}"',
+                api_skill_text,
+                f"/api/generate param '{param}' missing from home-assistant-antigravity-api/SKILL.md",
+            )
+
+        forbidden_tokens = ("192.168.", "68eea963", "morhimi")
+        for default_file in sorted(p for p in defaults_root.rglob("*") if p.is_file()):
+            if "__pycache__" in default_file.parts or default_file.suffix in (".pyc", ".pyo") or default_file.name == ".DS_Store":
+                continue
+            content = default_file.read_text(encoding="utf-8")
+            for token in forbidden_tokens:
+                self.assertNotIn(
+                    token,
+                    content,
+                    f"Environment-specific token '{token}' found in generic default {default_file}",
+                )
 
 
 if __name__ == "__main__":

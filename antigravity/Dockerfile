@@ -76,6 +76,7 @@ RUN \
         /etc/s6-overlay/scripts/* \
         /etc/s6-overlay/s6-rc.d/*/run \
         /etc/s6-overlay/s6-rc.d/*/finish \
+        /opt/antigravity/defaults/skills/*/scripts/*.py \
         /usr/local/bin/agy-*
 
 ENV \

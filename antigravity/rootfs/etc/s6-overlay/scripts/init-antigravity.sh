@@ -55,6 +55,20 @@ if [ ! -f /data/.gitconfig ]; then
 fi
 ln -sfn /data/.gitconfig /root/.gitconfig
 
+# 2a. Sync bundled default Home Assistant rules and skills without overwriting user edits
+if [ -x /usr/local/bin/agy-sync-defaults ] && [ -d /opt/antigravity/defaults ]; then
+    sync_summary="$(/usr/local/bin/agy-sync-defaults 2>/tmp/agy-sync-defaults.err || true)"
+    if [ -n "${sync_summary}" ]; then
+        bashio::log.info "Synced bundled Antigravity defaults (${sync_summary})."
+    fi
+    if [ -s /tmp/agy-sync-defaults.err ]; then
+        while IFS= read -r line; do
+            bashio::log.info "${line}"
+        done < /tmp/agy-sync-defaults.err
+    fi
+    rm -f /tmp/agy-sync-defaults.err
+fi
+
 # 2b. Prune orphaned ghost summaries (SQLite, annotations, and protobuf caches)
 #     before S6 starts agy-remote so it loads only valid conversations into memory.
 if [ -x /usr/local/bin/agy-api-server.py ] && [ -d /data/.gemini/antigravity-cli/conversations ]; then

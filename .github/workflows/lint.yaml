@@ -67,23 +67,31 @@ jobs:
           pipx run ruff check \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
             antigravity/rootfs/usr/local/bin/agy-github-auth \
+            antigravity/rootfs/usr/local/bin/agy-sync-defaults \
             antigravity/rootfs/usr/local/bin/agy-usage-summary \
+            antigravity/rootfs/opt/antigravity/defaults/skills/home-assistant-core-admin/scripts/ha_ws.py \
             scripts/sync_models.py \
             tests/test_agy_api.py \
             tests/test_agy_github_auth.py \
             tests/test_agy_remote.py \
+            tests/test_agy_sync_defaults.py \
             tests/test_agy_usage_summary.py \
-            tests/test_docs_sync.py
+            tests/test_docs_sync.py \
+            tests/test_ha_ws.py
           python3 -m py_compile \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
             antigravity/rootfs/usr/local/bin/agy-github-auth \
+            antigravity/rootfs/usr/local/bin/agy-sync-defaults \
             antigravity/rootfs/usr/local/bin/agy-usage-summary \
+            antigravity/rootfs/opt/antigravity/defaults/skills/home-assistant-core-admin/scripts/ha_ws.py \
             scripts/sync_models.py \
             tests/test_agy_api.py \
             tests/test_agy_github_auth.py \
             tests/test_agy_remote.py \
+            tests/test_agy_sync_defaults.py \
             tests/test_agy_usage_summary.py \
-            tests/test_docs_sync.py
+            tests/test_docs_sync.py \
+            tests/test_ha_ws.py
           python3 -m unittest discover -s tests -v
 
       - name: Run actionlint on GitHub Actions workflows
@@ -418,8 +426,15 @@ jobs:
           sleep 1
           docker exec antigravity-smoke mv -f /data/bin/agy.real /data/bin/agy
 
-          # 8. Verify persistence, pre-boot orphan pruning, and baked-in upgrade across restart
+          # 8. Verify persistence, bundled defaults user-edit preservation, orphan pruning, and upgrades
           docker exec antigravity-smoke sh -c '
+            test -f /data/.gemini/config/.bundled-defaults.sha256 &&
+            test -f /data/.gemini/config/rules/home-assistant-environment.md &&
+            test -f /data/.gemini/config/skills/home-assistant-core-admin/SKILL.md &&
+            test -f /data/.gemini/config/skills/home-assistant-antigravity-api/SKILL.md &&
+            test -f /data/.gemini/config/skills/home-assistant-recorder-optimization/SKILL.md &&
+            /data/.gemini/config/skills/home-assistant-core-admin/scripts/ha_ws.py --help >/dev/null &&
+            printf "\n# custom-user-override\n" >> /data/.gemini/config/rules/home-assistant-environment.md &&
             jq ".customTestKey = \"preserved\"" /data/.gemini/config/config.json > /tmp/cfg.json &&
             mv /tmp/cfg.json /data/.gemini/config/config.json &&
             jq ".mcpServers[\"custom-mcp\"] = {\"url\":\"http://localhost:9999\"}" \
@@ -481,6 +496,8 @@ jobs:
             '.mcpServers["home-assistant"].url == "http://homeassistant:8123/api/mcp"' \
             /data/.gemini/config/mcp_config.json
           test "$(docker exec antigravity-smoke /data/bin/agy --version)" != "0.0.1"
+          docker exec antigravity-smoke grep -q "# custom-user-override" \
+            /data/.gemini/config/rules/home-assistant-environment.md
 
           # 9. Verify api_enabled=false, remote_control=false, ha_mcp_enabled=false, and github_token removal
           jq '
