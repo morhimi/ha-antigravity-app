@@ -22,6 +22,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7.0.1
         with:
+          ref: dev
           fetch-depth: 0
           token: ${{ secrets.AUTO_UPDATE_TOKEN || github.token }}
 
@@ -114,7 +115,7 @@ jobs:
           if [[ -z "${existing_pr}" ]]; then
             gh pr create \
               --head "${branch_name}" \
-              --base main \
+              --base dev \
               --title "${pr_title}" \
               --body "${pr_body}"
           else

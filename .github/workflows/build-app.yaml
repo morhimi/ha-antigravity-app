@@ -128,23 +128,3 @@ jobs:
             ${{ needs.prepare.outputs.version }}
             latest
           registry-prefix: ${{ needs.prepare.outputs.registry_prefix }}
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          APP_PATH: "./${{ inputs.app }}"
-          TARGET_REF: ${{ inputs.ref }}
-        run: |
-          tag="v${VERSION}"
-          if ! gh release view "${tag}" >/dev/null 2>&1; then
-            notes="$(awk "/^## ${VERSION}$/{flag=1; next} /^## /{flag=0} flag" "${APP_PATH}/CHANGELOG.md")"
-            if [[ -z "${notes}" ]]; then
-              notes="Release ${tag}"
-            fi
-            if [[ -n "${TARGET_REF}" ]]; then
-              gh release create "${tag}" --target "${TARGET_REF}" --title "${tag}" --notes "${notes}"
-            else
-              gh release create "${tag}" --title "${tag}" --notes "${notes}"
-            fi
-          fi

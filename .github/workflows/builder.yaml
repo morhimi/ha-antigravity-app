@@ -6,6 +6,7 @@ env:
 on:
   pull_request:
     branches:
+      - dev
       - main
   workflow_run:
     workflows:
@@ -13,7 +14,7 @@ on:
     types:
       - completed
     branches:
-      - main
+      - dev
   workflow_dispatch:
 
 concurrency:
@@ -29,19 +30,25 @@ jobs:
     if: >-
       github.event_name != 'workflow_run' || (
         github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_branch == 'dev' &&
         github.event.workflow_run.conclusion == 'success'
       )
     runs-on: ubuntu-latest
     outputs:
       changed: ${{ steps.filter.outputs.changed }}
       changed_apps: ${{ steps.filter.outputs.changed_apps }}
+      head_sha: ${{ steps.resolve_sha.outputs.head_sha }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
-          fetch-depth: ${{ github.event_name == 'workflow_run' && 2 || 1 }}
+          fetch-depth: ${{ github.event_name == 'workflow_run' && 0 || 1 }}
+
+      - name: Resolve checked-out commit SHA
+        id: resolve_sha
+        run: |
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Get changed files
         id: changed_files
@@ -52,7 +59,14 @@ jobs:
         id: changed_files_run
         if: github.event_name == 'workflow_run'
         run: |
-          files="$(git diff-tree --no-commit-id --name-only -r HEAD | tr '\n' ' ')"
+          git fetch origin main || true
+          head_sha="$(git rev-parse HEAD)"
+          main_sha="$(git rev-parse --verify origin/main 2>/dev/null || true)"
+          if [[ -n "${main_sha}" && "${main_sha}" != "${head_sha}" ]]; then
+            files="$(git diff --name-only origin/main..HEAD | tr '\n' ' ')"
+          else
+            files="$(git diff-tree --no-commit-id --name-only -r HEAD | tr '\n' ' ')"
+          fi
           echo "all_changed_files=${files}" >> "$GITHUB_OUTPUT"
 
       - name: Find app directories
@@ -109,10 +123,81 @@ jobs:
     uses: ./.github/workflows/build-app.yaml
     with:
       app: ${{ matrix.app }}
-      ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+      ref: ${{ needs.init.outputs.head_sha }}
       publish: >-
         ${{ (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_branch == 'dev' &&
         github.event.workflow_run.conclusion == 'success') ||
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+        (github.event_name == 'workflow_dispatch' &&
+        (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
     secrets: inherit
+
+  promote:
+    name: Promote dev to main & Release
+    needs:
+      - init
+      - build-app
+    if: >-
+      always() &&
+      needs.init.result == 'success' &&
+      (needs.build-app.result == 'success' || needs.build-app.result == 'skipped') &&
+      (
+        (
+          github.event_name == 'workflow_run' &&
+          github.event.workflow_run.head_branch == 'dev' &&
+          github.event.workflow_run.conclusion == 'success'
+        ) || (
+          github.event_name == 'workflow_dispatch' &&
+          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        )
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.init.outputs.head_sha }}
+          fetch-depth: 0
+          token: ${{ secrets.AUTO_UPDATE_TOKEN || github.token }}
+
+      - name: Fast-forward main to tested dev commit
+        if: github.event_name == 'workflow_run' || github.ref == 'refs/heads/dev'
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          main_sha="$(git rev-parse origin/main)"
+          target_sha="$(git rev-parse HEAD)"
+          if [[ "${main_sha}" != "${target_sha}" ]]; then
+            if git merge-base --is-ancestor "${main_sha}" "${target_sha}"; then
+              git push origin "${target_sha}:refs/heads/main"
+            else
+              echo "ERROR: origin/main (${main_sha}) is not an ancestor of ${target_sha}"
+              exit 1
+            fi
+          fi
+
+      - name: Create GitHub Release
+        if: needs.init.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_SHA: ${{ needs.init.outputs.head_sha }}
+          APPS: ${{ needs.init.outputs.changed_apps }}
+        run: |
+          set -euo pipefail
+          for app in $(echo "${APPS}" | jq -r '.[]'); do
+            version="$(awk -F'"' '/^version:/{print $2}' "./${app}/config.yaml")"
+            if [[ -z "${version}" ]]; then
+              continue
+            fi
+            tag="v${version}"
+            if gh release view "${tag}" >/dev/null 2>&1; then
+              continue
+            fi
+            notes="$(awk "/^## ${version}$/{flag=1; next} /^## /{flag=0} flag" "./${app}/CHANGELOG.md")"
+            if [[ -z "${notes}" ]]; then
+              notes="Release ${tag}"
+            fi
+            gh release create "${tag}" --target "${TARGET_SHA}" --title "${tag}" --notes "${notes}"
+          done

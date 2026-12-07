@@ -9,8 +9,11 @@ Never bump a version, rename the App, or add/change configuration options, REST 
 5. [blueprints/automation/antigravity_camera_vision.yaml](file:///Users/mor/projects/home_assistant/ha-antigravity-app/blueprints/automation/antigravity_camera_vision.yaml): Keep model selector `options:` a subset of `schema.default_model` in `antigravity/config.yaml`.
 6. [antigravity/CHANGELOG.md](file:///Users/mor/projects/home_assistant/ha-antigravity-app/antigravity/CHANGELOG.md): Prepend a `## <version>` entry matching `config.yaml`.
 
-## 2. Pre-Push Validation Gate
-Before pushing any commit to `main`:
+## 2. Branch & Release Flow (`dev` → `main` Auto-Promote)
+- Always commit feature work, PRs, dependency updates, and `config.yaml` version bumps to `dev` — never push unbuilt `antigravity/config.yaml` version bumps directly to `main` (which causes Home Assistant Supervisor to attempt pulling the image before GHCR finishes publishing).
+- `Lint, Security & Smoke Test` runs on `dev`; once it passes, `Builder` builds and pushes multi-arch (`amd64` + `aarch64`) images to GHCR, fast-forwards `main` to the tested `dev` commit, and creates the GitHub Release.
+
+## 3. Pre-Push Validation Gate
+Before pushing any commit to `dev` (or bootstrapping workflows on `main`):
 1. Run `python3 -m unittest discover -s tests -v` (executes API, remote-lib, usage-summary, and doc/S6-layout consistency checks).
 2. Keep `.github/workflows/*.yaml` lines <= 120 characters for zero-warning `yamllint` runs, and write Python 3.11+ `ruff`-clean code (`datetime.fromisoformat(raw)` directly without `.replace("Z", "+00:00")` for `FURB162`, `datetime.UTC` for `UP017`, `.encode()` / `.decode(errors="replace")` without redundant `"utf-8"` for `UP012`, and parenthesized multiline string concatenations for `ISC004`).
-3. If a follow-up lint-fix commit on `main` only touches `tests/` (not `antigravity/**`), manually run `gh workflow run builder.yaml --ref main` after CI passes so `Builder` publishes the bumped version.
