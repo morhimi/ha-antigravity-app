@@ -180,10 +180,27 @@ EOF
 fi
 
 # 7. Configure optional GEMINI_API_KEY in s6 container environment
+mkdir -p /run/s6/container_environment
 if bashio::config.has_value 'gemini_api_key'; then
-    mkdir -p /run/s6/container_environment
     printf '%s' "$(bashio::config 'gemini_api_key')" > /run/s6/container_environment/GEMINI_API_KEY
+    chmod 600 /run/s6/container_environment/GEMINI_API_KEY
     bashio::log.info "Configured GEMINI_API_KEY in container environment."
+else
+    rm -f /run/s6/container_environment/GEMINI_API_KEY
+fi
+
+# 7b. Configure optional GitHub Personal Access Token (GH_TOKEN / GITHUB_TOKEN)
+gh_bin="$(command -v gh 2>/dev/null || echo '/usr/bin/gh')"
+if bashio::config.has_value 'github_token'; then
+    github_token="$(bashio::config 'github_token')"
+    printf '%s' "${github_token}" > /run/s6/container_environment/GH_TOKEN
+    printf '%s' "${github_token}" > /run/s6/container_environment/GITHUB_TOKEN
+    chmod 600 /run/s6/container_environment/GH_TOKEN /run/s6/container_environment/GITHUB_TOKEN
+    git config --file /data/.gitconfig --replace-all credential.https://github.com.helper "!${gh_bin} auth git-credential"
+    bashio::log.info "Configured GitHub authentication (GH_TOKEN / GITHUB_TOKEN and git HTTPS helper)."
+else
+    rm -f /run/s6/container_environment/GH_TOKEN /run/s6/container_environment/GITHUB_TOKEN
+    git config --file /data/.gitconfig --unset-all credential.https://github.com.helper "^!${gh_bin} auth git-credential$" 2>/dev/null || true
 fi
 
 # 8. Auto-configure Home Assistant native MCP server in ~/.gemini/config/mcp_config.json

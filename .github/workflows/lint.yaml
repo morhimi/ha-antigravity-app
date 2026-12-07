@@ -181,6 +181,7 @@ jobs:
               "ha_mcp_token": "ci-test-token",
               "ssh_private_key": $ssh_b64,
               "gemini_api_key": "ci-test-gemini-key",
+              "github_token": "ci-test-github-token",
               "log_level": "info"
             }' > "${cache_dir}/addons.self.options.config.cache"
           chmod 600 "${cache_dir}/addons.self.options.config.cache"
@@ -219,9 +220,29 @@ jobs:
           # 2. Verify agy CLI binary is installed in persistent /data/bin/agy
           docker exec antigravity-smoke /usr/local/bin/agy --version
 
-          # 2b. Verify gemini_api_key injection in s6 container_environment
+          # 2b. Verify gemini_api_key, github_token, gh CLI, and git HTTPS credential helper
           test "$(docker exec antigravity-smoke \
             cat /run/s6/container_environment/GEMINI_API_KEY)" = "ci-test-gemini-key"
+          docker exec antigravity-smoke /usr/bin/gh --version
+          for var_name in GH_TOKEN GITHUB_TOKEN; do
+            env_path="/run/s6/container_environment/${var_name}"
+            test "$(docker exec antigravity-smoke cat "${env_path}")" = "ci-test-github-token"
+            test "$(docker exec antigravity-smoke stat -c '%a' "${env_path}")" = "600"
+          done
+          helper_val="$(docker exec antigravity-smoke \
+            git config --file /data/.gitconfig --get credential.https://github.com.helper)"
+          test "${helper_val}" = "!/usr/bin/gh auth git-credential"
+          cred_out="$(docker exec antigravity-smoke sh -c '
+            export GH_TOKEN
+            GH_TOKEN="$(cat /run/s6/container_environment/GH_TOKEN)"
+            printf "protocol=https\nhost=github.com\n\n" | /usr/bin/gh auth git-credential get
+          ')"
+          echo "${cred_out}" | grep -q "^password=ci-test-github-token$"
+          if docker logs antigravity-smoke 2>&1 | grep -q "ci-test-github-token"; then
+            echo "ERROR: github_token leaked into container logs"
+            exit 1
+          fi
+          docker exec antigravity-smoke git config --file /data/.gitconfig user.name "CI Tester"
 
           # 3. Verify all 4 permission modes (turbo, auto, request_review, default)
           docker exec antigravity-smoke jq -e \
@@ -282,7 +303,8 @@ jobs:
             echo "ERROR: s6-rc.d was not picked up by s6-overlay v3"
             exit 1
           fi
-          if docker logs antigravity-smoke 2>&1 | grep -q "defining user bundles in /etc/s6-overlay/s6-rc.d is deprecated"; then
+          deprecated_bundle_msg="defining user bundles in /etc/s6-overlay/s6-rc.d is deprecated"
+          if docker logs antigravity-smoke 2>&1 | grep -q "${deprecated_bundle_msg}"; then
             echo "ERROR: s6-overlay v3 user bundle deprecation warning detected"
             exit 1
           fi
@@ -414,9 +436,13 @@ jobs:
             /data/.gemini/config/mcp_config.json
           test "$(docker exec antigravity-smoke /data/bin/agy --version)" != "0.0.1"
 
-          # 9. Verify api_enabled=false, remote_control=false, ha_mcp_enabled=false toggles
-          jq '.api_enabled = false | .remote_control = false | .ha_mcp_enabled = false' \
-            "${cache_dir}/addons.self.options.config.cache" > "${cache_dir}/tmp.cache"
+          # 9. Verify api_enabled=false, remote_control=false, ha_mcp_enabled=false, and github_token removal
+          jq '
+            .api_enabled = false
+            | .remote_control = false
+            | .ha_mcp_enabled = false
+            | del(.github_token)
+          ' "${cache_dir}/addons.self.options.config.cache" > "${cache_dir}/tmp.cache"
           mv "${cache_dir}/tmp.cache" "${cache_dir}/addons.self.options.config.cache"
           chmod 600 "${cache_dir}/addons.self.options.config.cache"
           docker restart antigravity-smoke
@@ -439,6 +465,19 @@ jobs:
             (.mcpServers | has("home-assistant") | not)
             and (.mcpServers["custom-mcp"].url == "http://localhost:9999")
           ' /data/.gemini/config/mcp_config.json
+          for var_name in GH_TOKEN GITHUB_TOKEN; do
+            if docker exec antigravity-smoke test -e "/run/s6/container_environment/${var_name}"; then
+              echo "ERROR: ${var_name} should be removed when github_token is unset"
+              exit 1
+            fi
+          done
+          if docker exec antigravity-smoke git config --file /data/.gitconfig \
+            --get credential.https://github.com.helper >/dev/null 2>&1; then
+            echo "ERROR: github credential helper should be unset when github_token is unset"
+            exit 1
+          fi
+          test "$(docker exec antigravity-smoke \
+            git config --file /data/.gitconfig --get user.name)" = "CI Tester"
 
           docker rm -f antigravity-smoke
           rm -rf "${ssh_tmp}"
@@ -458,6 +497,7 @@ jobs:
             test "$(uname -m)" = "aarch64"
             /opt/antigravity/bin/agy --version
             /usr/bin/ttyd --version
+            /usr/bin/gh --version
             /usr/bin/ha --help >/dev/null
             python3 --version
           '

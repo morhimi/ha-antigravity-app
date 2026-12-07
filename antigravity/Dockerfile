@@ -15,6 +15,7 @@ RUN \
     && apt-get install -y --no-install-recommends \
         dnsutils \
         fd-find \
+        gh \
         git \
         iputils-ping \
         less \

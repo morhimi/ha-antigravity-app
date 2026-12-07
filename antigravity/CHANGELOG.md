@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0
+
+- Added optional `github_token` (`password?`) configuration option to export `GH_TOKEN` and `GITHUB_TOKEN` across all container services (`ttyd`, `agy-remote`, `agy-api`).
+- Pre-installed the GitHub CLI (`gh`) in the container image and automatically configured a GitHub-scoped HTTPS `git` credential helper (`!/usr/bin/gh auth git-credential`) in `/data/.gitconfig` when `github_token` is set (and cleaned it up when unset), without writing plaintext credentials to disk.
+- Added a non-sensitive `GitHub Auth` status indicator to the Ingress sidebar welcome banner when configured.
+
 ## 1.7.2
 
 - Relocated the S6-overlay v3 `user` service bundle from `/etc/s6-overlay/s6-rc.d/user/contents.d/` to `/etc/s6-overlay/user-bundles.d/user/contents.d/`, eliminating the `s6-overlay >= 3.2.3.2` boot deprecation warning.

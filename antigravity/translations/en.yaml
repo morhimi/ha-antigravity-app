@@ -80,6 +80,12 @@ configuration:
     description: >-
       Optional GEMINI_API_KEY environment variable if using API-key
       authentication instead of interactive Google Account OAuth.
+  github_token:
+    name: GitHub Personal Access Token (Optional)
+    description: >-
+      Optional GitHub PAT exported as GH_TOKEN and GITHUB_TOKEN to authenticate
+      the GitHub CLI (gh) and HTTPS git operations for Antigravity. A
+      repo-scoped Fine-Grained PAT is strongly recommended.
   log_level:
     name: Log Level
     description: >-
