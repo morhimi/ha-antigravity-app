@@ -29,7 +29,7 @@ jobs:
           fetch-depth: 0
 
       - name: Run Home Assistant App Linter
-        uses: frenck/action-addon-linter@v2.21.3
+        uses: frenck/action-app-linter@v2.21.3
         with:
           path: "./antigravity"
 
