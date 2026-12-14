@@ -2,7 +2,7 @@ name: Update Static Badges
 
 on:
   schedule:
-    - cron: "15 5 * * *"
+    - cron: "30 6,18 * * *"
   workflow_run:
     workflows:
       - "Builder"
