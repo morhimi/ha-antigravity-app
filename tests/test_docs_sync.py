@@ -287,6 +287,7 @@ class TestDocsSync(unittest.TestCase):
             self.assertNotIn("img.shields.io", text, f"Slow dynamic img.shields.io badge left in {label}")
             self.assertIn(f"{badge_prefix}version.svg", text, f"Missing static version badge in {label}")
             self.assertIn(f"{badge_prefix}active-installs.svg", text, f"Missing static installs badge in {label}")
+            self.assertIn(f"{badge_prefix}stars.svg", text, f"Missing static stars badge in {label}")
 
 
 if __name__ == "__main__":

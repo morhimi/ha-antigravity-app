@@ -199,3 +199,9 @@ All stateful data lives on `/data` and survives app restarts, container upgrades
 | New App version is not visible in Home Assistant Updates | Supervisor App Store cache has not refreshed from GitHub | Run `ha store reload` or click **Settings → Apps → App Store → ⋮ → Check for updates**. |
 | `github_auth: "invalid"` / Home Assistant persistent notification about `github_token` | GitHub rejected `github_token` (`HTTP 401` — invalid, expired, or revoked), so `GH_TOKEN` was withheld | Generate a new Fine-Grained PAT on GitHub, update or clear `github_token` in App **Configuration**, and restart the app. |
 | Files saved under `/root/<custom>` disappeared after App upgrade | Only `/data/*` and mapped HA volumes persist across image rebuilds | Store files under `/homeassistant` (`/config`) or `/data/workspace` (`~/workspace`). |
+
+---
+
+## Support & Feedback
+
+If this app saves you time, consider giving it a ⭐ on [GitHub](https://github.com/morhimi/ha-antigravity-app) to help other Home Assistant users find it. For bug reports or feature requests, please open an [issue](https://github.com/morhimi/ha-antigravity-app/issues).

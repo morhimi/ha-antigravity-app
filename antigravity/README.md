@@ -2,6 +2,7 @@
 
 [![GitHub Release](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/version.svg)](https://github.com/morhimi/ha-antigravity-app/releases)
 [![Active Installs](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/active-installs.svg)](https://analytics.home-assistant.io/)
+[![GitHub Stars](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/stars.svg)](https://github.com/morhimi/ha-antigravity-app/stargazers)
 [![Supports amd64 Architecture](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/amd64.svg)](#)
 [![Supports aarch64 Architecture](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/aarch64.svg)](#)
 [![Lint, Security & Smoke Test](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml)
@@ -16,3 +17,7 @@ Run the **Google Antigravity CLI (`agy`)** 24/7 on your Home Assistant server wi
 - **Persistent State & Self-Updates**: Credentials, conversations, skills, rules, plugins, SSH keys, `~/.local`, `~/workspace`, and CLI binaries are persisted in `/data` across app updates and host reboots.
 - **Built-In Home Assistant Rules & Skills**: Ships generic out-of-the-box Antigravity defaults in `/data/.gemini/config/` (`home-assistant-environment.md` global rule plus `home-assistant-core-admin` with stdlib WebSocket client `ha_ws.py`, `home-assistant-antigravity-api`, and `home-assistant-recorder-optimization`), hash-tracked via `.bundled-defaults.sha256` so upgrades never overwrite user edits.
 - **Home Assistant Native Tooling**: Built on Debian 13 (`trixie`) with the official `ha` CLI (`ha core check`, `ha core restart`, `ha core logs`), `gh` (GitHub CLI, with optional `github_token` PAT authentication for `gh` and HTTPS `git`), `git`, `python3`, `ripgrep`, `jq`, and automatic configuration for Home Assistant's `/api/mcp` Model Context Protocol server.
+
+## Support & Feedback
+
+Finding this app helpful? Give it a ⭐ on [GitHub](https://github.com/morhimi/ha-antigravity-app) or open an [issue](https://github.com/morhimi/ha-antigravity-app/issues) for bugs and feature requests.

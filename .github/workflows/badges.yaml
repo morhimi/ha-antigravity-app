@@ -39,6 +39,9 @@ jobs:
             curl -fsSL --max-time 15 https://analytics.home-assistant.io/addons.json \
               | jq -r '."68eea963_antigravity".total // empty' 2>/dev/null || true
           )"
+          stars="$(
+            gh api "repos/${{ github.repository }}" --jq '.stargazers_count // empty' 2>/dev/null || true
+          )"
 
           badges_dir="$(mktemp -d)"
           if git fetch origin badges:badges 2>/dev/null; then
@@ -53,6 +56,9 @@ jobs:
           args=(--out-dir "${badges_dir}" --version "v${version}")
           if [[ -n "${installs}" ]]; then
             args+=(--installs "${installs}")
+          fi
+          if [[ -n "${stars}" ]]; then
+            args+=(--stars "${stars}")
           fi
           python3 scripts/generate_badges.py "${args[@]}"
 

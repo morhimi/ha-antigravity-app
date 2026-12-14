@@ -2,6 +2,7 @@
 
 [![GitHub Release](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/version.svg)](https://github.com/morhimi/ha-antigravity-app/releases)
 [![Active Installs](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/active-installs.svg)](https://analytics.home-assistant.io/)
+[![GitHub Stars](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/stars.svg)](https://github.com/morhimi/ha-antigravity-app/stargazers)
 [![Build & Publish](https://github.com/morhimi/ha-antigravity-app/actions/workflows/builder.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/builder.yaml)
 [![Lint, Security & Smoke Test](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml)
 [![Auto-Update Upstream Dependencies](https://github.com/morhimi/ha-antigravity-app/actions/workflows/auto-update.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/auto-update.yaml)
@@ -126,6 +127,12 @@ After adding the `rest_command` above, import the ready-to-use camera/doorbell n
 2. Find **Google Antigravity (Gemini AI)** in the App Store and click **Install**.
 3. Toggle **Start on boot**, **Watchdog**, and **Show in sidebar**, then click **Start**.
 4. Click **Open Web UI** (or **Antigravity** in the sidebar) to complete the one-time Google Account sign-in. Once signed in, both the `agy remote-control` daemon and the `agy-api` REST server on port `8120` run automatically.
+
+---
+
+## Support & Feedback
+
+If this app is useful in your Home Assistant setup, consider giving the repository a ⭐ on [GitHub](https://github.com/morhimi/ha-antigravity-app) to help other Home Assistant users discover it. Found a bug or have a feature idea? Open an [issue](https://github.com/morhimi/ha-antigravity-app/issues).
 
 ---
 

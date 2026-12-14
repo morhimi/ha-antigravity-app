@@ -133,6 +133,7 @@ def generate_badges(
     *,
     version: str | None = None,
     installs: str | None = None,
+    stars: str | None = None,
 ) -> list[Path]:
     """Generate static SVG badge files in `out_dir` without clobbering omitted dynamic badges."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -147,6 +148,8 @@ def generate_badges(
         static_specs.append(("version.svg", "version", version, "#007ec6", "github"))
     if installs:
         static_specs.append(("active-installs.svg", "active installs", installs, "#41BDF5", "home-assistant"))
+    if stars:
+        static_specs.append(("stars.svg", "stars", stars, "#d97706", "github"))
 
     for filename, label, msg, color, icon in static_specs:
         target = out_dir / filename
@@ -161,12 +164,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", required=True, help="Output directory for generated .svg badges.")
     parser.add_argument("--version", default="", help="App release version string (e.g. v1.9.0).")
     parser.add_argument("--installs", default="", help="Active install count from HA Analytics.")
+    parser.add_argument("--stars", default="", help="GitHub repository star count.")
     args = parser.parse_args(argv)
 
     written = generate_badges(
         Path(args.out_dir),
         version=args.version.strip() or None,
         installs=args.installs.strip() or None,
+        stars=args.stars.strip() or None,
     )
     for path in written:
         print(path)
