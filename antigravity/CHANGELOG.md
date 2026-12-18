@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.0
+
+- Added `Gemini Helium` models (`gemini-helium-low`, `gemini-helium-medium`, `gemini-helium-high`, `gemini-helium-xhigh`) to the `default_model` catalog in `config.yaml` and the camera vision blueprint.
+- Changed the default REST API model (`default_model` / `AGY_DEFAULT_MODEL`) and blueprint default from `gemini-4-hydrogen-low` to `gemini-helium-low`.
+- Removed retired `gemini-pro-orchestrator-argon` from the `default_model` dropdown to match `agy models` (`agy v1.6.0`).
+
 ## 1.9.0
 
 - Added built-in, generic Antigravity Home Assistant defaults synced safely into `/data/.gemini/config/` on startup via SHA-256 manifest tracking (`.bundled-defaults.sha256`, preserving user-modified rules/skills across upgrades):

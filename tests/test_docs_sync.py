@@ -178,14 +178,14 @@ class TestDocsSync(unittest.TestCase):
         parsed = sync_mod.parse_agy_models_output(
             "\r\x1b[2K⠋ Fetching available models...\n"
             "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
-            "gemini-4-hydrogen-low     Gemini 4 Hydrogen (Low)\n"
+            "gemini-helium-low     Gemini Helium (Low)\n"
             "gemini-5-new-high\tGemini 5 New (High)\n"
         )
-        self.assertEqual(parsed, ["gemini-4-neon-medium", "gemini-4-hydrogen-low", "gemini-5-new-high"])
+        self.assertEqual(parsed, ["gemini-4-neon-medium", "gemini-helium-low", "gemini-5-new-high"])
         updated, added, removed = sync_mod.build_updated_config(self.config_text, parsed)
         self.assertEqual(added, ["gemini-5-new-high"])
         self.assertIn("gemini-4-neon-high", removed)
-        self.assertIn("list(gemini-4-hydrogen-low|gemini-4-neon-medium|gemini-5-new-high)", updated)
+        self.assertIn("list(gemini-helium-low|gemini-4-neon-medium|gemini-5-new-high)", updated)
 
     def test_rest_command_name_matches_blueprint(self) -> None:
         self.assertIn("antigravity_generate:", self.docs_text)

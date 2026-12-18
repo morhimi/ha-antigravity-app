@@ -30,7 +30,7 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 | `workspace_dir` | `"/homeassistant"` | Default working directory (`/homeassistant` is also symlinked at `/config`). |
 | `api_enabled` | `true` | Run the local HTTP REST API daemon (`agy-api`) on `api_port` for Home Assistant automations. |
 | `api_port` | `8120` | Internal TCP port for the local REST API daemon (reachable by Home Assistant Core at `http://68eea963-antigravity:8120`; disabled on the host LAN by default under **Network**). |
-| `default_model` | `"gemini-4-hydrogen-low"` | Default model used by `/api/generate` when `model` is omitted in the request payload. |
+| `default_model` | `"gemini-helium-low"` | Default model used by `/api/generate` when `model` is omitted in the request payload. |
 | `default_timeout` | `120` | Default timeout (10–600 seconds) for `/api/generate` when `timeout` is omitted in the request payload. |
 | `default_ephemeral` | `true` | Automatically clean up temporary conversation artifacts (`conversations/<id>.db*`, `brain/<id>/`, `annotations/<id>.pbtxt`, `conversation_summaries.db` rows, `jetbox_summaries_proto.pb`, and `agyhub_summaries_proto.pb`) after single-shot `/api/generate` calls when `conversation_id` is omitted. |
 | `ha_mcp_enabled` | `true` | Automatically configure `~/.gemini/config/mcp_config.json` with the `home-assistant` MCP server when `ha_mcp_token` is provided (and remove it when `false`). |
@@ -64,7 +64,7 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 | :--- | :--- | :--- | :--- |
 | `prompt` | `string` *(required)* | — | Prompt text sent to `agy`. |
 | `files` | `string[] \| string` | `[]` | Media file paths (e.g. `/media/doorbell/clip.mp4`, `.jpg`, `.png`); automatically passes `--add-dir /media` and a native vision directive. |
-| `model` | `string` | `default_model` (`gemini-4-hydrogen-low`) | Model ID from `agy models`. |
+| `model` | `string` | `default_model` (`gemini-helium-low`) | Model ID from `agy models`. |
 | `effort` | `string` | Derived from model suffix or `low` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max`. |
 | `timeout` | `int` | `default_timeout` (`120`) | Positive integer timeout in seconds (passes `--print-timeout <timeout>s`). |
 | `json_schema` | `object \| string` | `null` | JSON Schema passed via `--json-schema`; parsed JSON returned in `structured`. |
@@ -119,7 +119,7 @@ rest_command:
         {
           "prompt": prompt,
           "files": files | default([]),
-          "model": model | default('gemini-4-hydrogen-low'),
+          "model": model | default('gemini-helium-low'),
           "timeout": (timeout | default(120) | int)
         }
         | combine({"effort": effort} if effort is defined else {})

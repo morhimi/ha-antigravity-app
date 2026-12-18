@@ -44,7 +44,7 @@ def _parse_bool_flag(raw: object, default: bool = False) -> bool:
 
 
 PORT = int(os.environ.get("AGY_API_PORT", "8120"))
-DEFAULT_MODEL = os.environ.get("AGY_DEFAULT_MODEL", "gemini-4-hydrogen-low")
+DEFAULT_MODEL = os.environ.get("AGY_DEFAULT_MODEL", "gemini-helium-low")
 DEFAULT_TIMEOUT = int(os.environ.get("AGY_DEFAULT_TIMEOUT", "120"))
 DEFAULT_EPHEMERAL = _parse_bool_flag(os.environ.get("AGY_DEFAULT_EPHEMERAL", "true"), default=True)
 WORKSPACE = os.environ.get("AGY_WORKSPACE", "/homeassistant")

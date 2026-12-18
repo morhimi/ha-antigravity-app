@@ -41,7 +41,7 @@ configuration:
     name: Default REST API Model
     description: >-
       Default model used by the REST API daemon when a request does not
-      specify a model explicitly (defaults to gemini-4-hydrogen-low).
+      specify a model explicitly (defaults to gemini-helium-low).
   default_timeout:
     name: Default REST API Timeout (seconds)
     description: >-

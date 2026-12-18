@@ -28,7 +28,7 @@ if [ -z "${api_port}" ] || [ "${api_port}" = "null" ]; then
     api_port="8120"
 fi
 if [ -z "${default_model}" ] || [ "${default_model}" = "null" ]; then
-    default_model="gemini-4-hydrogen-low"
+    default_model="gemini-helium-low"
 fi
 if [ -z "${default_timeout}" ] || [ "${default_timeout}" = "null" ]; then
     default_timeout="120"

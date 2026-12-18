@@ -220,7 +220,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         os.environ["AGY_HA_API_URL"] = f"http://127.0.0.1:{ha_port}/api"
         os.environ["SUPERVISOR_TOKEN"] = "test-supervisor-token"
         os.environ.pop("GEMINI_API_KEY", None)
-        os.environ["AGY_DEFAULT_MODEL"] = "gemini-4-hydrogen-low"
+        os.environ["AGY_DEFAULT_MODEL"] = "gemini-helium-low"
         os.environ["AGY_DEFAULT_TIMEOUT"] = "180"
         os.environ["AGY_MAX_BODY_BYTES"] = "2048"
         os.environ["AGY_HTTP_READ_TIMEOUT"] = "1.0"
@@ -278,12 +278,12 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
 
     def test_derive_effort_levels(self) -> None:
         derive = self.srv_mod._derive_effort
-        self.assertEqual(derive("gemini-4-hydrogen-low", None), "low")
-        self.assertEqual(derive("gemini-4-hydrogen-xhigh", None), "xhigh")
+        self.assertEqual(derive("gemini-helium-low", None), "low")
+        self.assertEqual(derive("gemini-helium-xhigh", None), "xhigh")
         self.assertEqual(derive("gemini-4-argon-high", None), "high")
         self.assertEqual(derive("gemini-4-argon-medium", None), "medium")
         self.assertEqual(derive("gemini-4-argon-max", None), "max")
-        self.assertEqual(derive("gemini-4-hydrogen-low", "HIGH"), "high")
+        self.assertEqual(derive("gemini-helium-low", "HIGH"), "high")
         self.assertEqual(derive("custom-model", None), "low")
 
     async def test_health_endpoint_auth_state_and_version(self) -> None:
@@ -291,7 +291,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["status"], "ok")
         self.assertEqual(body["service"], "agy-api")
-        self.assertEqual(body["default_model"], "gemini-4-hydrogen-low")
+        self.assertEqual(body["default_model"], "gemini-helium-low")
         self.assertEqual(body["default_timeout"], 180)
         self.assertTrue(body["default_ephemeral"])
         self.assertFalse(body["authenticated"])
@@ -322,12 +322,12 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(body["status"], "success")
-        self.assertEqual(body["model"], "gemini-4-hydrogen-low")
+        self.assertEqual(body["model"], "gemini-helium-low")
         self.assertEqual(body["conversation_id"], "conv-test-123")
         self.assertEqual(body["usage"], {"input_tokens": 120, "output_tokens": 45})
         inner = json.loads(body["response"])
         self.assertIn("--model", inner["args"])
-        self.assertIn("gemini-4-hydrogen-low", inner["args"])
+        self.assertIn("gemini-helium-low", inner["args"])
         self.assertIn("--effort", inner["args"])
         self.assertIn("low", inner["args"])
         self.assertIn("--dangerously-skip-permissions", inner["args"])

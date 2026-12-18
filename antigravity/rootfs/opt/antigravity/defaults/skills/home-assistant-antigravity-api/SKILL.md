@@ -42,7 +42,7 @@ rest_command:
         {
           "prompt": prompt,
           "files": files | default([]),
-          "model": model | default('gemini-4-hydrogen-low'),
+          "model": model | default('gemini-helium-low'),
           "timeout": (timeout | default(120) | int)
         }
         | combine({"effort": effort} if effort is defined else {})

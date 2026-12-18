@@ -32,10 +32,13 @@ blueprint:
     model:
       name: Model
       description: Antigravity model to use for vision analysis.
-      default: gemini-4-hydrogen-low
+      default: gemini-helium-low
       selector:
         select:
           options:
+            - gemini-helium-low
+            - gemini-helium-medium
+            - gemini-helium-high
             - gemini-4-hydrogen-low
             - gemini-4-hydrogen-medium
             - gemini-4-hydrogen-high

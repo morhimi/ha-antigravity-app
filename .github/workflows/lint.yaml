@@ -190,7 +190,7 @@ jobs:
               "workspace_dir": "/homeassistant",
               "api_enabled": true,
               "api_port": 8120,
-              "default_model": "gemini-4-hydrogen-low",
+              "default_model": "gemini-helium-low",
               "default_timeout": 180,
               "default_ephemeral": true,
               "ha_mcp_enabled": true,
@@ -405,7 +405,7 @@ jobs:
             -d '{
               "prompt":"test-prompt",
               "files":["/media/snap.jpg"],
-              "model":"gemini-4-hydrogen-low",
+              "model":"gemini-helium-low",
               "json_schema":{"type":"object","properties":{"ok":{"type":"boolean"}}}
             }' \
             | jq -e '

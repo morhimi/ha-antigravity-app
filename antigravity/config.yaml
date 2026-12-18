@@ -1,6 +1,6 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
 name: Google Antigravity (Gemini AI)
-version: "1.9.0"
+version: "1.10.0"
 slug: antigravity
 description: >-
   Google Antigravity autonomous AI agent CLI (agy) with persistent Remote
@@ -39,7 +39,7 @@ options:
   workspace_dir: "/homeassistant"
   api_enabled: true
   api_port: 8120
-  default_model: "gemini-4-hydrogen-low"
+  default_model: "gemini-helium-low"
   default_timeout: 120
   default_ephemeral: true
   ha_mcp_enabled: true
@@ -53,7 +53,7 @@ schema:
   workspace_dir: str
   api_enabled: bool
   api_port: port
-  default_model: list(gemini-4-hydrogen-low|gemini-4-neon-high|gemini-4-neon-xhigh|gemini-4-neon-medium|gemini-4-neon-low|gemini-4-carbon-medium|gemini-4-carbon-high|gemini-4-carbon-low|gemini-4-hydrogen-high|gemini-4-hydrogen-xhigh|gemini-4-hydrogen-medium|gemini-pro-orchestrator-neon|gemini-pro-orchestrator|gemini-pro-orchestrator-argon|claude-opus-5-5-low|claude-opus-5-5-medium|claude-opus-5-5-high|claude-sonnet-5-5-low|claude-sonnet-5-5-medium|claude-sonnet-5-5-high)
+  default_model: list(gemini-helium-low|gemini-4-neon-high|gemini-4-neon-xhigh|gemini-4-neon-medium|gemini-4-neon-low|gemini-4-carbon-medium|gemini-4-carbon-high|gemini-4-carbon-low|gemini-helium-high|gemini-helium-xhigh|gemini-helium-medium|gemini-4-hydrogen-high|gemini-4-hydrogen-xhigh|gemini-4-hydrogen-medium|gemini-4-hydrogen-low|gemini-pro-orchestrator-neon|gemini-pro-orchestrator|claude-opus-5-5-low|claude-opus-5-5-medium|claude-opus-5-5-high|claude-sonnet-5-5-low|claude-sonnet-5-5-medium|claude-sonnet-5-5-high)
   default_timeout: int(10,600)
   default_ephemeral: bool
   ha_mcp_enabled: bool
