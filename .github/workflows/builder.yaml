@@ -16,6 +16,15 @@ on:
     branches:
       - dev
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel (beta updates #beta; stable promotes dev to main)"
+        required: true
+        type: choice
+        default: beta
+        options:
+          - beta
+          - stable
 
 concurrency:
   group: builder-${{ github.workflow }}-${{ github.ref }}
@@ -37,18 +46,34 @@ jobs:
     outputs:
       changed: ${{ steps.filter.outputs.changed }}
       changed_apps: ${{ steps.filter.outputs.changed_apps }}
-      head_sha: ${{ steps.resolve_sha.outputs.head_sha }}
+      head_sha: ${{ steps.resolve_meta.outputs.head_sha }}
+      channel: ${{ steps.resolve_meta.outputs.channel }}
+      beta_version: ${{ steps.resolve_meta.outputs.beta_version }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
-          fetch-depth: ${{ github.event_name == 'workflow_run' && 0 || 1 }}
+          ref: >-
+            ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha
+            || (github.event_name == 'workflow_dispatch' && 'dev' || '') }}
+          fetch-depth: ${{ github.event_name != 'pull_request' && 0 || 1 }}
 
-      - name: Resolve checked-out commit SHA
-        id: resolve_sha
+      - name: Resolve commit SHA, channel, and beta version
+        id: resolve_meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
-          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          head_sha="$(git rev-parse HEAD)"
+          channel="beta"
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INPUT_CHANNEL}" == "stable" ]]; then
+            channel="stable"
+          fi
+          base_ver="$(awk -F'"' '/^version:/{print $2}' antigravity/config.yaml)"
+          beta_version="${base_ver}-beta.${GITHUB_RUN_NUMBER}"
+          echo "head_sha=${head_sha}" >> "$GITHUB_OUTPUT"
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+          echo "beta_version=${beta_version}" >> "$GITHUB_OUTPUT"
 
       - name: Get changed files
         id: changed_files
@@ -59,11 +84,14 @@ jobs:
         id: changed_files_run
         if: github.event_name == 'workflow_run'
         run: |
-          git fetch origin main || true
+          git fetch origin beta main || true
           head_sha="$(git rev-parse HEAD)"
-          main_sha="$(git rev-parse --verify origin/main 2>/dev/null || true)"
-          if [[ -n "${main_sha}" && "${main_sha}" != "${head_sha}" ]]; then
-            files="$(git diff --name-only origin/main..HEAD | tr '\n' ' ')"
+          base_sha="$(git rev-parse --verify origin/beta~1 2>/dev/null || true)"
+          if [[ -z "${base_sha}" ]]; then
+            base_sha="$(git rev-parse --verify origin/main 2>/dev/null || true)"
+          fi
+          if [[ -n "${base_sha}" && "${base_sha}" != "${head_sha}" ]]; then
+            files="$(git diff --name-only "${base_sha}..HEAD" | tr '\n' ' ')"
           else
             files="$(git diff-tree --no-commit-id --name-only -r HEAD | tr '\n' ' ')"
           fi
@@ -109,7 +137,7 @@ jobs:
           fi
 
   build-app:
-    name: Build ${{ matrix.app }}
+    name: Build ${{ matrix.app }} (${{ needs.init.outputs.channel }})
     needs: init
     if: needs.init.outputs.changed == 'true'
     permissions:
@@ -124,13 +152,113 @@ jobs:
     with:
       app: ${{ matrix.app }}
       ref: ${{ needs.init.outputs.head_sha }}
+      channel: ${{ needs.init.outputs.channel }}
+      image_version: >-
+        ${{ needs.init.outputs.channel == 'beta' && needs.init.outputs.beta_version || '' }}
       publish: >-
         ${{ (github.event_name == 'workflow_run' &&
         github.event.workflow_run.head_branch == 'dev' &&
         github.event.workflow_run.conclusion == 'success') ||
-        (github.event_name == 'workflow_dispatch' &&
-        (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
+        github.event_name == 'workflow_dispatch' }}
     secrets: inherit
+
+  publish-beta:
+    name: "Update #beta branch"
+    needs:
+      - init
+      - build-app
+    if: >-
+      needs.init.result == 'success' &&
+      needs.build-app.result == 'success' &&
+      needs.init.outputs.channel == 'beta' &&
+      (
+        (
+          github.event_name == 'workflow_run' &&
+          github.event.workflow_run.head_branch == 'dev' &&
+          github.event.workflow_run.conclusion == 'success'
+        ) ||
+        github.event_name == 'workflow_dispatch'
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tested dev commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.init.outputs.head_sha }}
+          fetch-depth: 0
+          token: ${{ secrets.AUTO_UPDATE_TOKEN || github.token }}
+
+      - name: Patch beta metadata and publish beta branch
+        env:
+          BETA_VERSION: ${{ needs.init.outputs.beta_version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          beta_ver = os.environ["BETA_VERSION"]
+
+          def sub_once(text: str, pattern: str, repl: str, label: str) -> str:
+              updated, count = re.subn(pattern, repl, text, count=1, flags=re.MULTILINE)
+              if count != 1:
+                  raise SystemExit(f"Expected 1 match for {label}, got {count}")
+              return updated
+
+          repo_yaml = Path("repository.yaml")
+          repo_txt = repo_yaml.read_text()
+          repo_txt = sub_once(
+              repo_txt,
+              r"^name: .+$",
+              "name: Antigravity Home Assistant Apps (Beta)",
+              "repository.yaml name",
+          )
+          repo_yaml.write_text(repo_txt)
+
+          cfg_yaml = Path("antigravity/config.yaml")
+          cfg_txt = cfg_yaml.read_text()
+          cfg_txt = sub_once(
+              cfg_txt,
+              r"^name: .+$",
+              "name: Google Antigravity (Beta)",
+              "config.yaml name",
+          )
+          cfg_txt = sub_once(
+              cfg_txt,
+              r'^version: "[^"]+"$',
+              f'version: "{beta_ver}"',
+              "config.yaml version",
+          )
+          cfg_txt = sub_once(
+              cfg_txt,
+              r"^panel_title: .+$",
+              "panel_title: Antigravity Beta",
+              "config.yaml panel_title",
+          )
+          if not re.search(r"^stage: ", cfg_txt, flags=re.MULTILINE):
+              cfg_txt = sub_once(
+                  cfg_txt,
+                  r"^startup: services$",
+                  "startup: services\nstage: experimental",
+                  "config.yaml stage",
+              )
+          cfg_txt = sub_once(
+              cfg_txt,
+              r'^  instance_name: "[^"]+"$',
+              '  instance_name: "home-assistant-beta"',
+              "config.yaml instance_name",
+          )
+          cfg_yaml.write_text(cfg_txt)
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add repository.yaml antigravity/config.yaml
+          git commit -m "chore(beta): publish beta channel (${BETA_VERSION})"
+          git push -f origin HEAD:refs/heads/beta
 
   promote:
     name: Promote dev to main & Release
@@ -141,21 +269,13 @@ jobs:
       always() &&
       needs.init.result == 'success' &&
       (needs.build-app.result == 'success' || needs.build-app.result == 'skipped') &&
-      (
-        (
-          github.event_name == 'workflow_run' &&
-          github.event.workflow_run.head_branch == 'dev' &&
-          github.event.workflow_run.conclusion == 'success'
-        ) || (
-          github.event_name == 'workflow_dispatch' &&
-          (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
-        )
-      )
+      github.event_name == 'workflow_dispatch' &&
+      needs.init.outputs.channel == 'stable'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Check out tested commit
+      - name: Check out tested dev commit
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.init.outputs.head_sha }}
@@ -163,7 +283,6 @@ jobs:
           token: ${{ secrets.AUTO_UPDATE_TOKEN || github.token }}
 
       - name: Fast-forward main to tested dev commit
-        if: github.event_name == 'workflow_run' || github.ref == 'refs/heads/dev'
         run: |
           set -euo pipefail
           git fetch origin main

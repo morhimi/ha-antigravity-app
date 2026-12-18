@@ -13,6 +13,14 @@ on:
         required: false
         type: string
         default: ""
+      channel:
+        required: false
+        type: string
+        default: "stable"
+      image_version:
+        required: false
+        type: string
+        default: ""
 
 jobs:
   prepare:
@@ -27,6 +35,7 @@ jobs:
       url: ${{ steps.normalize.outputs.url }}
       registry_prefix: ${{ steps.normalize.outputs.registry_prefix }}
       version: ${{ steps.normalize.outputs.version }}
+      image_tags: ${{ steps.normalize.outputs.image_tags }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7.0.1
@@ -41,13 +50,27 @@ jobs:
 
       - name: Normalize app information
         id: normalize
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          IMAGE_VERSION: ${{ inputs.image_version }}
         run: |
           # shellcheck disable=SC2086
           image=${{ steps.info.outputs.image }}
           echo "image_name=${image##*/}" >> "$GITHUB_OUTPUT"
           echo "registry_prefix=${image%/*}" >> "$GITHUB_OUTPUT"
-          version=${{ steps.info.outputs.version }}
+          base_version=${{ steps.info.outputs.version }}
+          version="${IMAGE_VERSION:-${base_version}}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          {
+            echo "image_tags<<EOF"
+            echo "${version}"
+            if [[ "${CHANNEL}" == "beta" ]]; then
+              echo "beta"
+            else
+              echo "latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           name=${{ steps.info.outputs.name }}
           echo "name=${name}" >> "$GITHUB_OUTPUT"
           description=${{ steps.info.outputs.description }}
@@ -90,9 +113,7 @@ jobs:
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
           context: "./${{ inputs.app }}"
           image: ${{ matrix.image }}
-          image-tags: |
-            ${{ needs.prepare.outputs.version }}
-            latest
+          image-tags: ${{ needs.prepare.outputs.image_tags }}
           labels: |
             io.hass.type=app
             io.hass.name=${{ needs.prepare.outputs.name }}
@@ -124,7 +145,5 @@ jobs:
           architectures: ${{ needs.prepare.outputs.architectures }}
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
           image-name: ${{ needs.prepare.outputs.image_name }}
-          image-tags: |
-            ${{ needs.prepare.outputs.version }}
-            latest
+          image-tags: ${{ needs.prepare.outputs.image_tags }}
           registry-prefix: ${{ needs.prepare.outputs.registry_prefix }}

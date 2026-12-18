@@ -128,6 +128,14 @@ After adding the `rest_command` above, import the ready-to-use camera/doorbell n
 3. Toggle **Start on boot**, **Watchdog**, and **Show in sidebar**, then click **Start**.
 4. Click **Open Web UI** (or **Antigravity** in the sidebar) to complete the one-time Google Account sign-in. Once signed in, both the `agy remote-control` daemon and the `agy-api` REST server on port `8120` run automatically.
 
+### Beta / Testing Channel
+
+To test upcoming changes side-by-side with the stable app (with isolated `/data`, OAuth session, sidebar tab, and REST API hostname), add the `#beta` branch as a separate repository in Home Assistant:
+
+```text
+https://github.com/morhimi/ha-antigravity-app#beta
+```
+
 ---
 
 ## Support & Feedback
