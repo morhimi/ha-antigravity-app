@@ -1,6 +1,6 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
-name: Google Antigravity (Gemini AI)
-version: "1.10.1"
+name: Google Antigravity (Beta)
+version: "1.10.1-beta.105"
 slug: antigravity
 description: >-
   Google Antigravity autonomous AI agent CLI (agy) with persistent Remote
@@ -15,8 +15,9 @@ homeassistant_api: true
 ingress: true
 init: false
 panel_icon: mdi:robot-outline
-panel_title: Antigravity
+panel_title: Antigravity Beta
 startup: services
+stage: experimental
 backup_exclude:
   - "bin/*"
 ports:
@@ -32,7 +33,7 @@ map:
   - share:rw
   - ssl:ro
 options:
-  instance_name: "home-assistant"
+  instance_name: "home-assistant-beta"
   permission_mode: "turbo"
   remote_control: true
   auto_update_cli: true
