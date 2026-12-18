@@ -102,6 +102,13 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             "if args == ['--version']:\n"
             "    print('1.5.25')\n"
             "    sys.exit(0)\n"
+            "if args == ['login', '--status']:\n"
+            "    state_file = os.environ.get('AGY_STATE_FILE', '')\n"
+            "    if state_file and os.path.exists(state_file):\n"
+            "        print('Signed in as test@example.com (Google OAuth).')\n"
+            "        sys.exit(0)\n"
+            "    print('Not signed in.')\n"
+            "    sys.exit(1)\n"
             "if args[:2] == ['usage', '--json']:\n"
             "    ws = pathlib.Path(os.environ['AGY_WORKSPACE'])\n"
             "    cnt_file = ws / 'usage_calls.txt'\n"
@@ -284,6 +291,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(derive("gemini-4-argon-medium", None), "medium")
         self.assertEqual(derive("gemini-4-argon-max", None), "max")
         self.assertEqual(derive("gemini-helium-low", "HIGH"), "high")
+        self.assertEqual(derive("gemini-helium-low", "none"), "none")
         self.assertEqual(derive("custom-model", None), "low")
 
     async def test_health_endpoint_auth_state_and_version(self) -> None:

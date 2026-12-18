@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -79,22 +80,44 @@ def _read_api_port(port_file: Path = API_PORT_FILE) -> int | None:
     return port if 1 <= port <= 65535 else None
 
 
-def _fetch_from_local_api(port: int, timeout: float = API_TIMEOUT_SECONDS) -> dict | None:
+def _fetch_from_local_api_with_error(
+    port: int,
+    timeout: float = API_TIMEOUT_SECONDS,
+) -> tuple[dict | None, str]:
     url = f"http://127.0.0.1:{port}/api/usage"
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
-            if resp.status != 200:
-                return None
             raw = resp.read().decode(errors="replace")
+            if resp.status != 200:
+                return None, raw
+    except urllib.error.HTTPError as err:
+        try:
+            raw_err = err.read().decode(errors="replace")
+        except OSError:
+            raw_err = ""
+        finally:
+            err.close()
+        parsed_err = _extract_json_dict(raw_err)
+        if parsed_err and isinstance(parsed_err.get("message"), str):
+            return None, parsed_err["message"]
+        return None, raw_err
     except (OSError, urllib.error.URLError, TimeoutError):
-        return None
+        return None, ""
     parsed = _extract_json_dict(raw)
     if parsed and _extract_groups(parsed):
-        return parsed
-    return None
+        return parsed, ""
+    return None, ""
 
 
-def _fetch_from_cli(agy_bin: str = AGY_BIN, timeout: float = CLI_TIMEOUT_SECONDS) -> dict | None:
+def _fetch_from_local_api(port: int, timeout: float = API_TIMEOUT_SECONDS) -> dict | None:
+    payload, _ = _fetch_from_local_api_with_error(port, timeout=timeout)
+    return payload
+
+
+def _fetch_from_cli_with_error(
+    agy_bin: str = AGY_BIN,
+    timeout: float = CLI_TIMEOUT_SECONDS,
+) -> tuple[dict | None, str]:
     env = os.environ.copy()
     env.setdefault("HOME", "/root")
     try:
@@ -107,13 +130,36 @@ def _fetch_from_cli(agy_bin: str = AGY_BIN, timeout: float = CLI_TIMEOUT_SECONDS
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return None, ""
     if proc.returncode != 0:
-        return None
+        err_text = (proc.stderr or proc.stdout or "").strip()
+        return None, err_text
     parsed = _extract_json_dict(proc.stdout)
     if parsed and _extract_groups(parsed):
-        return parsed
-    return None
+        return parsed, ""
+    return None, ""
+
+
+def _fetch_from_cli(agy_bin: str = AGY_BIN, timeout: float = CLI_TIMEOUT_SECONDS) -> dict | None:
+    payload, _ = _fetch_from_cli_with_error(agy_bin, timeout=timeout)
+    return payload
+
+
+def fetch_usage_result(
+    port_file: Path = API_PORT_FILE,
+    agy_bin: str = AGY_BIN,
+) -> tuple[dict | None, str]:
+    """Fetch usage JSON from local cached REST API first, falling back to CLI, preserving error details."""
+    api_err = ""
+    port = _read_api_port(port_file)
+    if port is not None:
+        api_payload, api_err = _fetch_from_local_api_with_error(port)
+        if api_payload is not None:
+            return api_payload, ""
+    cli_payload, cli_err = _fetch_from_cli_with_error(agy_bin)
+    if cli_payload is not None:
+        return cli_payload, ""
+    return None, cli_err or api_err
 
 
 def fetch_usage_payload(
@@ -121,12 +167,8 @@ def fetch_usage_payload(
     agy_bin: str = AGY_BIN,
 ) -> dict | None:
     """Fetch usage JSON from local cached REST API first, falling back to CLI."""
-    port = _read_api_port(port_file)
-    if port is not None:
-        api_payload = _fetch_from_local_api(port)
-        if api_payload is not None:
-            return api_payload
-    return _fetch_from_cli(agy_bin)
+    payload, _ = fetch_usage_result(port_file=port_file, agy_bin=agy_bin)
+    return payload
 
 
 def _bucket_label(bucket: dict) -> str:
@@ -234,9 +276,40 @@ def format_usage_banner(
     return "\n".join(lines) if rendered_any else ""
 
 
+def format_usage_error_banner(error_text: str, *, use_color: bool = True) -> str:
+    """Format actionable eligibility/verification errors (and URLs) for the Ingress banner."""
+    cleaned = error_text.strip()
+    if not cleaned:
+        return ""
+    lower = cleaned.lower()
+    if not any(kw in lower for kw in ("eligib", "verify your account", "not signed in", "sign in")):
+        return ""
+
+    first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+    # Strip wrapper prefix emitted by agy-api when surfacing CLI stderr
+    first_line = re.sub(r"^agy usage exited with code \d+:\s*", "", first_line)
+    url_match = re.search(r"https://[^\s]+", cleaned)
+    verify_url = url_match.group(0) if url_match else ""
+
+    lines: list[str] = []
+    if use_color:
+        lines.append(f"  {ANSI_YELLOW}Account Usage : {first_line}{ANSI_RESET}")
+        if verify_url:
+            lines.append(f"    {ANSI_CYAN}Verify in browser:{ANSI_RESET} {verify_url}")
+    else:
+        lines.append(f"  Account Usage : {first_line}")
+        if verify_url:
+            lines.append(f"    Verify in browser: {verify_url}")
+    return "\n".join(lines)
+
+
 def main() -> int:
-    payload = fetch_usage_payload()
+    payload, error_text = fetch_usage_result()
     if payload is None:
+        err_banner = format_usage_error_banner(error_text, use_color=True)
+        if err_banner:
+            sys.stdout.write(err_banner + "\n")
+            return 0
         return 1
     rendered = format_usage_banner(payload, use_color=True)
     if not rendered:

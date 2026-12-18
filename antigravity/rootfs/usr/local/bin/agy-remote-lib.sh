@@ -97,8 +97,9 @@ check_upstream_update() {
     if [ -n "${latest_ver}" ] && [ -n "${after_ver}" ] && version_gt "${latest_ver}" "${after_ver}"; then
         stage_dir="/tmp/agy-update-stage"
         rm -rf "${stage_dir}"
-        mkdir -p "${stage_dir}"
-        if curl -fsSL --max-time 60 "${INSTALL_SCRIPT_URL}" | bash -s -- --dir "${stage_dir}" >/dev/null 2>&1; then
+        mkdir -p "${stage_dir}/home"
+        if HOME="${stage_dir}/home" curl -fsSL --max-time 60 "${INSTALL_SCRIPT_URL}" \
+            | HOME="${stage_dir}/home" bash -s -- --dir "${stage_dir}" >/dev/null 2>&1; then
             if [ -x "${stage_dir}/agy" ]; then
                 mv -f "${stage_dir}/agy" "${AGY_BIN}"
                 chmod +x "${AGY_BIN}"

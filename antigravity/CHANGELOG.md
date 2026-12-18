@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.1
+
+- Fixed `PATH` pollution caused by upstream `agy` `install.sh` running `agy install --dir ...` during Docker build and updates (which prepended `/opt/antigravity/bin` and `/tmp/agy-update-stage` ahead of `/data/bin` in `/root/.bashrc` / `/root/.profile`, causing interactive `agy` commands to run the stale baked-in binary). Runs `install.sh` under a throwaway `HOME` and automatically strips stale entries from existing shell rc files on startup.
+- Reused `check_upstream_update` from `agy-remote-lib.sh` on boot so `init-antigravity` skips redundant downloads when `/data/bin/agy` is already at the latest manifest version.
+- Switched first-time Ingress sign-in in `agy-welcome` to `agy login --no-browser` (with fallback to `-p` on older binaries), switched auth checks in `agy-welcome` and `/health` to `agy login --status` (with state-file fallback), and added `agy agentview` to the welcome banner commands.
+- Surfaced account eligibility and browser verification URLs directly in the Ingress banner (`agy-usage-summary`) instead of hiding them behind `unavailable`.
+- Added `none` to recognized `effort` levels in `agy-api-server.py` and API documentation (model-dependent).
+
 ## 1.10.0
 
 - Added `Gemini Helium` models (`gemini-helium-low`, `gemini-helium-medium`, `gemini-helium-high`, `gemini-helium-xhigh`) to the `default_model` catalog in `config.yaml` and the camera vision blueprint.

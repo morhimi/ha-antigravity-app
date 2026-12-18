@@ -82,6 +82,7 @@ class TestAgyRemoteLib(unittest.TestCase):
                         "done\n"
                         f'printf \'#!/usr/bin/env bash\\necho "{test_case.install_version}"\\n\' > "$dir/agy"\n'
                         'chmod +x "$dir/agy"\n'
+                        'echo "export PATH=\\"$dir:\\$PATH\\"" >> "$HOME/.bashrc"\n'
                     ).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "text/plain")
@@ -159,12 +160,17 @@ class TestAgyRemoteLib(unittest.TestCase):
         self.assertFalse(marker.exists())
 
         # Newer manifest version triggers `agy update` and falls back to install.sh if still behind
+        fake_home = self.root / "real_home"
+        fake_home.mkdir()
+        fake_bashrc = fake_home / ".bashrc"
+        fake_bashrc.write_text("# clean\n", encoding="utf-8")
         self.manifest_version = "1.5.26"
         self.install_version = "1.5.26"
-        self._run_lib("check_upstream_update")
+        self._run_lib(f'HOME="{fake_home}" check_upstream_update')
         self.assertTrue(marker.exists())
         res = self._run_lib('get_bin_version "${AGY_BIN}"')
         self.assertEqual(res.stdout.strip(), "1.5.26")
+        self.assertEqual(fake_bashrc.read_text(encoding="utf-8"), "# clean\n")
 
 
 if __name__ == "__main__":

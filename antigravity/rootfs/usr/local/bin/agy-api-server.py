@@ -84,7 +84,7 @@ class HttpClientError(Exception):
 def _derive_effort(model: str, explicit_effort: str | None) -> str:
     if explicit_effort:
         return str(explicit_effort).strip().lower()
-    for suffix in ("low", "medium", "high", "xhigh", "max"):
+    for suffix in ("none", "low", "medium", "high", "xhigh", "max"):
         if model.endswith(f"-{suffix}"):
             return suffix
     return "low"
@@ -92,6 +92,33 @@ def _derive_effort(model: str, explicit_effort: str | None) -> str:
 
 def _is_authenticated() -> bool:
     return os.path.exists(STATE_FILE) or bool(os.environ.get("GEMINI_API_KEY"))
+
+
+async def _check_authenticated() -> bool:
+    """Check auth state via `agy login --status` (agy >= 1.6.0), falling back to state file."""
+    if os.environ.get("GEMINI_API_KEY"):
+        return True
+    env = os.environ.copy()
+    env["HOME"] = "/root"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            AGY_BIN,
+            "login",
+            "--status",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+        )
+        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=5)
+    except (OSError, TimeoutError):
+        return _is_authenticated()
+    combined = (stdout_b.decode(errors="replace") + "\n" + stderr_b.decode(errors="replace")).lower()
+    if proc.returncode == 0:
+        return True
+    # Older CLI versions print usage / unknown command instead of exit 1 auth status.
+    if proc.returncode == 1 and "usage of" not in combined and "unknown" not in combined:
+        return False
+    return _is_authenticated()
 
 
 def _get_github_auth_status() -> str:
@@ -872,7 +899,7 @@ class AgyApiServer:
                         "default_model": DEFAULT_MODEL,
                         "default_timeout": DEFAULT_TIMEOUT,
                         "default_ephemeral": DEFAULT_EPHEMERAL,
-                        "authenticated": _is_authenticated(),
+                        "authenticated": await _check_authenticated(),
                         "github_auth": _get_github_auth_status(),
                         "agy_version": agy_version,
                     },

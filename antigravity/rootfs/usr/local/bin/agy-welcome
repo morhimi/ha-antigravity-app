@@ -12,6 +12,17 @@ export PATH="/data/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin
 instance_name="$(cat /data/.gemini/antigravity-cli/remote-control-name 2>/dev/null || echo 'home-assistant')"
 permission_mode="$(cat /data/.gemini/antigravity-cli/permission-mode 2>/dev/null || echo 'turbo')"
 
+is_signed_in() {
+    if [ -n "${GEMINI_API_KEY:-}" ]; then
+        return 0
+    fi
+    if /usr/local/bin/agy login --help >/dev/null 2>&1; then
+        /usr/local/bin/agy login --status >/dev/null 2>&1
+        return $?
+    fi
+    [ -f /data/.gemini/antigravity-cli/antigravity_state.pbtxt ]
+}
+
 print_banner() {
     clear
     app_version="$(cat /etc/antigravity/app-version 2>/dev/null || awk -F'"' '/^version:/{print $2}' /etc/antigravity/config.yaml 2>/dev/null || echo 'unknown')"
@@ -36,7 +47,7 @@ print_banner() {
     fi
     printf "\033[1;36m------------------------------------------------------------------\033[0m\n"
     /usr/local/bin/agy remote-control status 2>&1 || true
-    if [ -f /data/.gemini/antigravity-cli/antigravity_state.pbtxt ]; then
+    if is_signed_in; then
         printf "\033[1;36m------------------------------------------------------------------\033[0m\n"
         printf "  Account Usage : \033[0;90mloading...\033[0m"
         if usage_output="$(/usr/local/bin/agy-usage-summary 2>/dev/null)" && [ -n "${usage_output}" ]; then
@@ -48,6 +59,7 @@ print_banner() {
     printf "\033[1;36m------------------------------------------------------------------\033[0m\n"
     printf "  Commands:\n"
     printf "    \033[1magy\033[0m                        Start interactive Antigravity TUI session\n"
+    printf "    \033[1magy agentview\033[0m              Browse all conversations and pending approvals\n"
     printf "    \033[1magy -c\033[0m                     Continue most recent conversation\n"
     printf "    \033[1magy usage\033[0m                  Check account quota usage\n"
     printf "    \033[1magy remote-control status\033[0m  Check Remote Control daemon status\n"
@@ -57,12 +69,17 @@ print_banner() {
 
 print_banner
 
-# Use print mode (-p) for initial sign-in so the OAuth URL is emitted as a
-# single unbroken soft-wrapped line in ttyd (instead of TUI box-wrapped rows).
-while [ ! -f /data/.gemini/antigravity-cli/antigravity_state.pbtxt ] && [ -z "${GEMINI_API_KEY:-}" ]; do
+# Prefer `agy login --no-browser` (agy >= 1.6.0) so initial OAuth does not consume
+# a model turn; fall back to print mode (-p) on older binaries.
+while ! is_signed_in; do
     printf "\033[1;33mFirst-time setup: Sign in with your Google Account below.\033[0m\n"
     printf "\033[0;36mClick the full URL below, sign in, and paste the authorization code:\033[0m\n\n"
-    if /usr/local/bin/agy -p "Reply with Ready."; then
+    if /usr/local/bin/agy login --help >/dev/null 2>&1; then
+        login_cmd=(/usr/local/bin/agy login --no-browser)
+    else
+        login_cmd=(/usr/local/bin/agy -p "Reply with Ready.")
+    fi
+    if "${login_cmd[@]}"; then
         /usr/local/bin/agy-apply-mode >/dev/null 2>&1 || true
         /usr/local/bin/agy remote-control start --name "${instance_name}" >/dev/null 2>&1 || true
         printf "\n\033[1;32m==================================================================\033[0m\n"

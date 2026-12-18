@@ -198,6 +198,19 @@ class TestAgyUsageSummary(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_format_usage_error_banner_surfaces_eligibility_and_url(self) -> None:
+        raw = (
+            "agy usage exited with code 1: Error: Eligibility check failed: "
+            "Your current account is not eligible for Antigravity. Verify your account to continue.\n\n"
+            "Please verify your account in your browser to continue:\n"
+            "https://accounts.google.com/v3/signin/continue?plt=abc123\n"
+        )
+        rendered = usage_mod.format_usage_error_banner(raw, use_color=False)
+        self.assertIn("Eligibility check failed", rendered)
+        self.assertNotIn("agy usage exited with code 1:", rendered)
+        self.assertIn("https://accounts.google.com/v3/signin/continue?plt=abc123", rendered)
+        self.assertEqual(usage_mod.format_usage_error_banner("temporary timeout"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

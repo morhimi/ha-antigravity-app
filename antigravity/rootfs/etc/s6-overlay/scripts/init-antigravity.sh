@@ -100,19 +100,9 @@ fi
 
 if bashio::config.true 'auto_update_cli'; then
     bashio::log.info "Checking for latest upstream Antigravity CLI release..."
-    stage_dir="/tmp/agy-update-stage"
-    rm -rf "${stage_dir}"
-    mkdir -p "${stage_dir}"
-    if curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir "${stage_dir}" >/dev/null 2>&1; then
-        if [ -x "${stage_dir}/agy" ]; then
-            mv -f "${stage_dir}/agy" /data/bin/agy
-            chmod +x /data/bin/agy
-            bashio::log.info "Antigravity CLI updated to version $(/data/bin/agy --version 2>/dev/null || echo 'latest')."
-        fi
-    else
-        bashio::log.warning "Could not reach upstream update server; keeping existing /data/bin/agy."
-    fi
-    rm -rf "${stage_dir}"
+    # shellcheck source=antigravity/rootfs/usr/local/bin/agy-remote-lib.sh
+    source /usr/local/bin/agy-remote-lib.sh
+    check_upstream_update
 fi
 
 ln -sfn /data/bin/agy /usr/local/bin/agy
@@ -284,6 +274,16 @@ fi
 ln -sfn /data/.tmux.conf /root/.tmux.conf
 
 # 10. Configure interactive shell environment
+# Heal any stale PATH lines previously injected by `agy install --dir` into shell rc files
+for rc_file in /root/.bashrc /root/.profile /root/.bash_profile /root/.zshrc; do
+    if [ -f "${rc_file}" ] && grep -qE '/tmp/agy-update-stage|/opt/antigravity/bin' "${rc_file}"; then
+        tmp_rc="$(mktemp)"
+        grep -vE '/tmp/agy-update-stage|/opt/antigravity/bin' "${rc_file}" > "${tmp_rc}" || true
+        mv -f "${tmp_rc}" "${rc_file}"
+        chmod 644 "${rc_file}"
+    fi
+done
+
 cat << 'EOF' > /etc/profile.d/antigravity.sh
 export HOME="/root"
 export SHELL="/bin/bash"

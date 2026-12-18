@@ -59,10 +59,13 @@ RUN \
     && chmod +x /usr/bin/ha
 
 # Pre-install Google Antigravity CLI (agy) into /opt/antigravity/bin
+# Use a throwaway HOME so install.sh (`agy install --dir ...`) does not pollute
+# /root/.bashrc or /root/.profile with /opt/antigravity/bin ahead of /data/bin.
 RUN \
-    mkdir -p /opt/antigravity/bin \
-    && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /opt/antigravity/bin \
-    && rm -rf /root/.cache
+    mkdir -p /opt/antigravity/bin /tmp/agy-install-home \
+    && HOME=/tmp/agy-install-home curl -fsSL https://antigravity.google/cli/install.sh \
+        | HOME=/tmp/agy-install-home bash -s -- --dir /opt/antigravity/bin \
+    && rm -rf /tmp/agy-install-home /root/.cache
 
 # Copy app configuration metadata for local version resolution
 COPY config.yaml /etc/antigravity/config.yaml

@@ -65,7 +65,7 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 | `prompt` | `string` *(required)* | — | Prompt text sent to `agy`. |
 | `files` | `string[] \| string` | `[]` | Media file paths (e.g. `/media/doorbell/clip.mp4`, `.jpg`, `.png`); automatically passes `--add-dir /media` and a native vision directive. |
 | `model` | `string` | `default_model` (`gemini-helium-low`) | Model ID from `agy models`. |
-| `effort` | `string` | Derived from model suffix or `low` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max`. |
+| `effort` | `string` | Derived from model suffix or `low` | Reasoning effort: `none`, `low`, `medium`, `high`, `xhigh`, or `max` (model-dependent). |
 | `timeout` | `int` | `default_timeout` (`120`) | Positive integer timeout in seconds (passes `--print-timeout <timeout>s`). |
 | `json_schema` | `object \| string` | `null` | JSON Schema passed via `--json-schema`; parsed JSON returned in `structured`. |
 | `conversation_id` | `string` | `null` | Existing conversation UUID to resume (`--conversation`); forces `ephemeral: false`. |
