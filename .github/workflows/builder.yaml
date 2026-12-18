@@ -71,9 +71,11 @@ jobs:
           fi
           base_ver="$(awk -F'"' '/^version:/{print $2}' antigravity/config.yaml)"
           beta_version="${base_ver}-beta.${GITHUB_RUN_NUMBER}"
-          echo "head_sha=${head_sha}" >> "$GITHUB_OUTPUT"
-          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
-          echo "beta_version=${beta_version}" >> "$GITHUB_OUTPUT"
+          {
+            echo "head_sha=${head_sha}"
+            echo "channel=${channel}"
+            echo "beta_version=${beta_version}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Get changed files
         id: changed_files
