@@ -507,13 +507,31 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("must be an object", body2["message"])
 
     async def test_invalid_timeout_returns_400(self) -> None:
-        status, body = await self._request("POST", "/api/generate", {"prompt": "Hello", "timeout": "abc"})
-        self.assertEqual(status, 400)
-        self.assertIn("Invalid 'timeout'", body["message"])
+        for bad_timeout in ("abc", -1, -10, 0, False, True):
+            status, body = await self._request("POST", "/api/generate", {"prompt": "Hello", "timeout": bad_timeout})
+            self.assertEqual(status, 400, f"Expected 400 for timeout={bad_timeout!r}, got {status}: {body}")
+            self.assertEqual(
+                body,
+                {"status": "error", "message": "Invalid 'timeout': must be a positive integer"},
+            )
 
-        status2, body2 = await self._request("POST", "/api/generate", {"prompt": "Hello", "timeout": -10})
-        self.assertEqual(status2, 400)
-        self.assertIn("Invalid 'timeout'", body2["message"])
+        # Also check /api/v1/vision rejects falsy 0 and boolean values
+        status_alias, body_alias = await self._request("POST", "/api/v1/vision", {"prompt": "Hello", "timeout": 0})
+        self.assertEqual(status_alias, 400)
+        self.assertIn("Invalid 'timeout'", body_alias["message"])
+
+        # Omitted, None, and "" fall back to DEFAULT_TIMEOUT (180s); positive int 30 is honored
+        for payload, expected_arg in (
+            ({"prompt": "Hello"}, "180s"),
+            ({"prompt": "Hello", "timeout": None}, "180s"),
+            ({"prompt": "Hello", "timeout": ""}, "180s"),
+            ({"prompt": "Hello", "timeout": 30}, "30s"),
+        ):
+            status_ok, body_ok = await self._request("POST", "/api/generate", payload)
+            self.assertEqual(status_ok, 200, f"Expected 200 for {payload!r}, got {status_ok}: {body_ok}")
+            inner = json.loads(body_ok["response"])
+            idx = inner["args"].index("--print-timeout")
+            self.assertEqual(inner["args"][idx + 1], expected_arg)
 
     async def test_http_content_length_and_timeout_guards(self) -> None:
         status, body = await self._raw_http(

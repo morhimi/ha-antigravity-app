@@ -1063,8 +1063,14 @@ class AgyApiServer:
                     )
                     return
 
+                raw_timeout = data.get("timeout")
                 try:
-                    timeout = int(data.get("timeout") or DEFAULT_TIMEOUT)
+                    if raw_timeout is None or raw_timeout == "":
+                        timeout = DEFAULT_TIMEOUT
+                    elif isinstance(raw_timeout, bool):
+                        raise ValueError("timeout cannot be a boolean")
+                    else:
+                        timeout = int(raw_timeout)
                     if timeout <= 0:
                         raise ValueError("timeout must be positive")
                 except (ValueError, TypeError):
