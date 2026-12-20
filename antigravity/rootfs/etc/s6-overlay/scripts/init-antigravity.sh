@@ -221,6 +221,7 @@ fi
 mcp_file="/data/.gemini/config/mcp_config.json"
 if [ ! -f "${mcp_file}" ]; then
     echo '{"mcpServers":{}}' > "${mcp_file}"
+    chmod 600 "${mcp_file}"
 fi
 
 if bashio::config.true 'ha_mcp_enabled' && bashio::config.has_value 'ha_mcp_token'; then
@@ -244,14 +245,16 @@ if bashio::config.true 'ha_mcp_enabled' && bashio::config.has_value 'ha_mcp_toke
         rm -f "${tmp_mcp}"
         bashio::log.warning "Failed to update ${mcp_file}; preserving existing file."
     fi
-elif ! bashio::config.true 'ha_mcp_enabled'; then
-    tmp_mcp="$(mktemp)"
-    if jq 'del(.mcpServers["home-assistant"])' "${mcp_file}" > "${tmp_mcp}"; then
-        mv "${tmp_mcp}" "${mcp_file}"
-        chmod 600 "${mcp_file}"
-        bashio::log.info "Removed disabled Home Assistant MCP server entry from ${mcp_file}."
-    else
-        rm -f "${tmp_mcp}"
+else
+    if jq -e '.mcpServers["home-assistant"] != null' "${mcp_file}" >/dev/null 2>&1; then
+        tmp_mcp="$(mktemp)"
+        if jq 'del(.mcpServers["home-assistant"])' "${mcp_file}" > "${tmp_mcp}"; then
+            mv "${tmp_mcp}" "${mcp_file}"
+            chmod 600 "${mcp_file}"
+            bashio::log.info "Removed Home Assistant MCP server entry from ${mcp_file} (disabled or token cleared)."
+        else
+            rm -f "${tmp_mcp}"
+        fi
     fi
 fi
 

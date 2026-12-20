@@ -19,9 +19,12 @@ RUN \
         git \
         iputils-ping \
         less \
+        libssl3t64 \
         nano \
         netcat-openbsd \
         openssh-client \
+        openssl \
+        openssl-provider-legacy \
         procps \
         python3 \
         python3-pip \

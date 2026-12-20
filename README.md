@@ -21,7 +21,7 @@ Run **Google Antigravity CLI (`agy`)** and **Google Gemini (Pro / Flash)** 24/7 
 ### [Google Antigravity (Gemini AI) (`antigravity`)](./antigravity)
 
 - **Local Gemini Multimodal REST API Bridge (`:8120/api/generate`)**:
-  Trigger **Google Gemini** directly from Home Assistant automations (`rest_command` with `response_variable`) using your existing Google Antigravity / Google AI subscription — **no free-tier AI Studio `429` rate limits**. Supports native multimodal analysis of `/media/...` security camera snapshots, doorbell `.mp4` video clips, and audio files, plus structured JSON outputs (`json_schema`), conversation continuity (`conversation_id`), and non-blocking `202 Accepted` event callbacks.
+  Trigger **Google Gemini** directly from Home Assistant automations (`rest_command` with `response_variable`) using your existing Google Antigravity / Google AI subscription — **no free-tier AI Studio `429` rate limits**. Supports native multimodal analysis of `/media/...` security camera snapshots, doorbell `.mp4` video clips, audio files, PDFs, and Office/OpenDocument documents & spreadsheets (`agy >= 1.6.1`, with page/sheet/time-range slicing), plus structured JSON outputs (`json_schema`), conversation continuity (`conversation_id`), and non-blocking `202 Accepted` event callbacks.
 - **24/7 Remote Control Daemon (`agy remote-control`)**:
   Supervised by `s6-overlay` so you can start, monitor, and control autonomous coding and smart-home management sessions from any browser at [antigravity.google.com](https://antigravity.google.com/) or the mobile app (iOS / Android) without keeping your laptop awake.
 - **Native Home Assistant MCP Server Integration (`/api/mcp`)**:
@@ -47,7 +47,7 @@ Many Home Assistant users connect **Google Gemini** using a **Free-Tier Google A
 | **Cost Model** | Free (`$0`) | Metered per-token billing (can spike if a camera motion loop triggers hundreds of video analyses) | **Included in your flat-rate Google AI / Antigravity subscription** (predictable monthly cost) |
 | **Rate Limits & Reliability** | ❌ Frequent `429 Resource Exhausted` errors on video clips | ✅ High | ✅ **High** (Paid tier priority + built-in async concurrency queue) |
 | **Models Available** | Limited free-tier subset | Per-token pricing (flagship models get expensive fast for video) | **`gemini-helium-*`**, **`gemini-4-neon-*`**, **`gemini-4-carbon-*`**, **`gemini-4-hydrogen-*`**, **`gemini-pro-orchestrator*`**, **`claude-sonnet-5-5-*`**, **`claude-opus-5-5-*`** |
-| **Multimodal Media Support** | Requires custom integration or base64 upload | Requires custom integration or base64 upload | **Native `/media/...` file paths** (`.mp4` video clips, `.jpg`/`.png` snapshots, audio) |
+| **Multimodal Media Support** | Requires custom integration or base64 upload | Requires custom integration or base64 upload | **Native file paths** (`.mp4` video clips, `.jpg`/`.png` snapshots, audio, PDFs, Office/OpenDocument docs & spreadsheets) |
 | **Autonomous Smart-Home Agent** | ❌ Prompt-in / Text-out only | ❌ Prompt-in / Text-out only | ✅ **Full 24/7 Agent (`agy remote-control`)** + native Home Assistant **MCP (`/api/mcp`)** & `ha` CLI |
 
 ---
@@ -73,7 +73,7 @@ rest_command:
     url: "http://68eea963-antigravity:8120/api/generate"
     method: POST
     content_type: "application/json"
-    timeout: 120
+    timeout: 130
     payload: >-
       {{
         {
@@ -107,7 +107,7 @@ data:
 response_variable: agy_res
 ```
 
-The clean model output is returned in `{{ agy_res['content']['response'] }}`. Port `8120` is internal to the Home Assistant Docker network by default (`http://68eea963-antigravity:8120`, where `68eea963` is the repository URL hash prefix; opt in under **Network** to expose it on your LAN). Single-shot API calls default to `"ephemeral": true` so frequent automations clean up after themselves and do not clutter your interactive conversation history. You can also pass `"ephemeral": false` + `"conversation_id"` for multi-turn context, `"json_schema"` for deterministic structured JSON outputs (`agy_res['content']['structured']`), or `"async": true` + `"event_type"` for non-blocking `202 Accepted` event callbacks. See the full [App Documentation (`antigravity/DOCS.md`)](./antigravity/DOCS.md) for all configuration options and REST API schemas, or [llms.txt](./llms.txt) for a compact AI-agent reference.
+The clean model output is returned in `{{ agy_res['content']['response'] }}`. Port `8120` is internal to the Home Assistant Docker network by default (`http://68eea963-antigravity:8120`, where `68eea963` is the repository URL hash prefix; opt in under **Network** to expose it on your LAN — **do not expose `:8120` to untrusted networks**, as it has no authentication and runs `agy` with full permissions). Single-shot API calls default to `"ephemeral": true` so frequent automations clean up after themselves and do not clutter your interactive conversation history. You can also pass `"ephemeral": false` + `"conversation_id"` for multi-turn context, `"json_schema"` for deterministic structured JSON outputs (`agy_res['content']['structured']`), or `"async": true` + `"event_type"` for non-blocking `202 Accepted` event callbacks. See the full [App Documentation (`antigravity/DOCS.md`)](./antigravity/DOCS.md) for all configuration options and REST API schemas, or [llms.txt](./llms.txt) for a compact AI-agent reference.
 
 ### One-Click Camera / Doorbell Blueprint
 

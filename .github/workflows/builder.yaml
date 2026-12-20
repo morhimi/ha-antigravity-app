@@ -197,64 +197,7 @@ jobs:
           BETA_VERSION: ${{ needs.init.outputs.beta_version }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          beta_ver = os.environ["BETA_VERSION"]
-
-          def sub_once(text: str, pattern: str, repl: str, label: str) -> str:
-              updated, count = re.subn(pattern, repl, text, count=1, flags=re.MULTILINE)
-              if count != 1:
-                  raise SystemExit(f"Expected 1 match for {label}, got {count}")
-              return updated
-
-          repo_yaml = Path("repository.yaml")
-          repo_txt = repo_yaml.read_text()
-          repo_txt = sub_once(
-              repo_txt,
-              r"^name: .+$",
-              "name: Antigravity Home Assistant Apps (Beta)",
-              "repository.yaml name",
-          )
-          repo_yaml.write_text(repo_txt)
-
-          cfg_yaml = Path("antigravity/config.yaml")
-          cfg_txt = cfg_yaml.read_text()
-          cfg_txt = sub_once(
-              cfg_txt,
-              r"^name: .+$",
-              "name: Google Antigravity (Beta)",
-              "config.yaml name",
-          )
-          cfg_txt = sub_once(
-              cfg_txt,
-              r'^version: "[^"]+"$',
-              f'version: "{beta_ver}"',
-              "config.yaml version",
-          )
-          cfg_txt = sub_once(
-              cfg_txt,
-              r"^panel_title: .+$",
-              "panel_title: Antigravity Beta",
-              "config.yaml panel_title",
-          )
-          if not re.search(r"^stage: ", cfg_txt, flags=re.MULTILINE):
-              cfg_txt = sub_once(
-                  cfg_txt,
-                  r"^startup: services$",
-                  "startup: services\nstage: experimental",
-                  "config.yaml stage",
-              )
-          cfg_txt = sub_once(
-              cfg_txt,
-              r'^  instance_name: "[^"]+"$',
-              '  instance_name: "home-assistant-beta"',
-              "config.yaml instance_name",
-          )
-          cfg_yaml.write_text(cfg_txt)
-          PY
+          python3 scripts/patch_beta_metadata.py --repo-root . --beta-version "${BETA_VERSION}"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

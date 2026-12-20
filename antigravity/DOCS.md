@@ -45,7 +45,7 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 
 ## Local REST API for Automations (`agy-api`)
 
-When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on port `8120` (internal Docker URL: `http://68eea963-antigravity:8120` — note the `68eea963` prefix is Home Assistant's hash of the repository URL, so forked or local installs use their own slug prefix; host LAN exposure is disabled by default via `8120/tcp: null` and can be enabled under **Network**). Requests are queued with a concurrency cap of `2` active inferences, a `10s` HTTP read timeout, and a `1 MiB` (`1048576` bytes) max body size.
+When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on port `8120` (internal Docker URL: `http://68eea963-antigravity:8120` — note the `68eea963` prefix is Home Assistant's hash of the repository URL, so forked or local installs use their own slug prefix; host LAN exposure is disabled by default via `8120/tcp: null` — **do not expose port `8120` to untrusted LANs or the internet**, as the API has no bearer authentication and runs `agy --dangerously-skip-permissions`). Requests are queued with a concurrency cap of `2` active inferences, a `10s` HTTP read timeout, and a `1 MiB` (`1048576` bytes) max body size.
 
 ### Endpoints Overview
 
@@ -63,7 +63,7 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 | Field | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `prompt` | `string` *(required)* | — | Prompt text sent to `agy`. |
-| `files` | `string[] \| string` | `[]` | Media file paths (e.g. `/media/doorbell/clip.mp4`, `.jpg`, `.png`); automatically passes `--add-dir /media` and a native vision directive. |
+| `files` | `string[] \| string` | `[]` | File paths to analyze (e.g. `/media/doorbell/clip.mp4`, `.jpg`, `.png`, audio, PDF, or Office/OpenDocument docs & spreadsheets on `agy >= 1.6.1`); automatically passes `--add-dir /media` and a native multimodal directive. |
 | `model` | `string` | `default_model` (`gemini-helium-low`) | Model ID from `agy models`. |
 | `effort` | `string` | Derived from model suffix or `low` | Reasoning effort: `none`, `low`, `medium`, `high`, `xhigh`, or `max` (model-dependent). |
 | `timeout` | `int` | `default_timeout` (`120`) | Positive integer timeout in seconds (passes `--print-timeout <timeout>s`). |
@@ -98,7 +98,7 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 | :--- | :--- |
 | `200 OK` | Request completed successfully. |
 | `202 Accepted` | Async inference queued; completion will fire `event_type` in Home Assistant. |
-| `400 Bad Request` | Malformed JSON, non-object payload, missing `prompt`, or invalid field (`timeout`, `json_schema`, `ephemeral`, `disable_slash_commands`, `event_type`, `metadata`, `conversation_ids`). |
+| `400 Bad Request` | Malformed JSON, non-object payload, missing `prompt`, or invalid field (`model`, `effort`, `conversation_id`, `timeout`, `json_schema`, `ephemeral`, `disable_slash_commands`, `event_type`, `metadata`, `conversation_ids`). |
 | `404 Not Found` | Unknown route path or unknown `conversation_id`. |
 | `408 Request Timeout` | Client timed out sending headers or request body (>10s). |
 | `413 Payload Too Large` | Request body exceeded `1 MiB` (`1048576` bytes). |
@@ -113,7 +113,7 @@ rest_command:
     url: "http://68eea963-antigravity:8120/api/generate"
     method: POST
     content_type: "application/json"
-    timeout: 120
+    timeout: 130
     payload: >-
       {{
         {

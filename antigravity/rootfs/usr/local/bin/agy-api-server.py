@@ -65,6 +65,9 @@ SEMAPHORE = asyncio.Semaphore(2)
 BACKGROUND_TASKS: set[asyncio.Task] = set()
 EVENT_TYPE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+VALID_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 SUMMARY_TABLES = ("conversation_summaries", "conversations_fts", "conversation_parents")
 PROTO_SUMMARY_FILES = ("jetbox_summaries_proto.pb", "agyhub_summaries_proto.pb")
 PROTO_LOCK = threading.Lock()
@@ -648,8 +651,8 @@ async def run_agy_inference(
     if clean_files:
         file_list = "\n".join(f"- {f}" for f in clean_files)
         full_prompt = (
-            f"Attached media files for analysis:\n{file_list}\n\n"
-            f"Directive: Analyze the attached media files directly using native multimodal vision. "
+            f"Attached files for analysis:\n{file_list}\n\n"
+            f"Directive: Analyze the attached files/media directly using native multimodal reading. "
             f"Do not invoke terminal tools, ffmpeg, or background processes unless explicitly requested.\n\n"
             f"Instructions:\n{prompt}"
         )
@@ -982,7 +985,24 @@ class AgyApiServer:
                 files = [raw_files] if isinstance(raw_files, str) else (raw_files if isinstance(raw_files, list) else [])
 
                 model = str(data.get("model") or DEFAULT_MODEL).strip()
+                if not MODEL_ID_RE.match(model):
+                    await _send_json(
+                        writer,
+                        "400 Bad Request",
+                        {"status": "error", "message": "Invalid 'model': must start with alphanumeric (._- allowed)"},
+                    )
+                    return
                 effort = _derive_effort(model, data.get("effort"))
+                if effort not in VALID_EFFORTS:
+                    await _send_json(
+                        writer,
+                        "400 Bad Request",
+                        {
+                            "status": "error",
+                            "message": "Invalid 'effort': must be one of none, low, medium, high, xhigh, max",
+                        },
+                    )
+                    return
 
                 raw_schema = data.get("json_schema")
                 json_schema: str | None = None
@@ -1010,6 +1030,16 @@ class AgyApiServer:
 
                 raw_conv = data.get("conversation_id")
                 conversation_id = str(raw_conv).strip() if raw_conv else None
+                if conversation_id is not None and not CONVERSATION_ID_RE.match(conversation_id):
+                    await _send_json(
+                        writer,
+                        "400 Bad Request",
+                        {
+                            "status": "error",
+                            "message": "Invalid 'conversation_id': must start with alphanumeric (._- allowed)",
+                        },
+                    )
+                    return
 
                 try:
                     requested_ephemeral = _parse_bool_flag(data.get("ephemeral"), default=DEFAULT_EPHEMERAL)

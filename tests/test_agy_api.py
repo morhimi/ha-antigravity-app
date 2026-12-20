@@ -350,7 +350,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("prev-conv-42", inner["args"])
         self.assertIn("- /media/clip1.mp4", inner["prompt"])
         self.assertIn("- /media/clip2.jpg", inner["prompt"])
-        self.assertIn("Analyze the attached media files directly using native multimodal vision", inner["prompt"])
+        self.assertIn("Analyze the attached files/media directly using native multimodal reading", inner["prompt"])
         self.assertIn("Describe doorbell clip", inner["prompt"])
 
     async def test_structured_json_schema_and_fallback(self) -> None:
@@ -843,6 +843,16 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 404)
         self.assertEqual(body["status"], "error")
         self.assertIn(missing_cid, body["message"])
+
+    async def test_rejects_flag_injection_in_model_effort_and_conversation_id(self) -> None:
+        for bad_payload in (
+            {"prompt": "hi", "model": "--dangerously-bad"},
+            {"prompt": "hi", "effort": "ultra"},
+            {"prompt": "hi", "conversation_id": "--resume-evil"},
+        ):
+            status, body = await self._request("POST", "/api/generate", bad_payload)
+            self.assertEqual(status, 400, f"Expected 400 for {bad_payload}, got {status}: {body}")
+            self.assertEqual(body["status"], "error")
 
     async def test_semaphore_limits_concurrency_to_two(self) -> None:
         results = await asyncio.gather(

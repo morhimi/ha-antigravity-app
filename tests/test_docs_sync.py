@@ -271,7 +271,11 @@ class TestDocsSync(unittest.TestCase):
 
         forbidden_tokens = ("192.168.", "68eea963", "morhimi")
         for default_file in sorted(p for p in defaults_root.rglob("*") if p.is_file()):
-            if "__pycache__" in default_file.parts or default_file.suffix in (".pyc", ".pyo") or default_file.name == ".DS_Store":
+            if (
+                "__pycache__" in default_file.parts
+                or default_file.suffix in (".pyc", ".pyo")
+                or default_file.name == ".DS_Store"
+            ):
                 continue
             content = default_file.read_text(encoding="utf-8")
             for token in forbidden_tokens:

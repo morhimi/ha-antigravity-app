@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.2
+
+- Upgraded `openssl`, `libssl3t64`, and `openssl-provider-legacy` during the Docker build to remediate `CVE-2026-107494` and `CVE-2026-124709` (6 HIGH Trivy alerts in `base-debian:trixie`).
+- Hardened `/api/generate` validation in `agy-api-server.py` against CLI flag injection by enforcing allowlists/patterns on `model`, `effort` (`none|low|medium|high|xhigh|max`), and `conversation_id`, and broadened the multimodal prompt directive for PDFs and Office/OpenDocument files (`agy >= 1.6.1`).
+- Removed stale `home-assistant` MCP entries in `init-antigravity.sh` when `ha_mcp_token` is cleared (even if `ha_mcp_enabled: true`) and enforced `chmod 600` when creating an empty `mcp_config.json`.
+- Updated `README.md`, `antigravity/README.md`, `antigravity/DOCS.md`, and `llms.txt` to document `agy 1.6.1` PDF/Office/spreadsheet multimodal reading, set example `rest_command` `timeout` to `130`s (`api_timeout + 10`s), and add a clear warning against exposing unauthenticated port `8120` to untrusted networks.
+- Extracted the `#beta` metadata patcher from `builder.yaml` into `scripts/patch_beta_metadata.py` and added unit tests covering beta metadata patching, `init-antigravity.sh` shell-rc `PATH` healing, and `agy-welcome` login fallbacks.
+
 ## 1.10.1
 
 - Fixed `PATH` pollution caused by upstream `agy` `install.sh` running `agy install --dir ...` during Docker build and updates (which prepended `/opt/antigravity/bin` and `/tmp/agy-update-stage` ahead of `/data/bin` in `/root/.bashrc` / `/root/.profile`, causing interactive `agy` commands to run the stale baked-in binary). Runs `install.sh` under a throwaway `HOME` and automatically strips stale entries from existing shell rc files on startup.
