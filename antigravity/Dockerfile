@@ -7,7 +7,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ARG TARGETARCH
 ARG TTYD_VERSION=1.7.7
-ARG HA_CLI_VERSION=6.1.1
+ARG HA_CLI_VERSION=6.2.0
 
 # Install developer and system administration packages
 RUN \

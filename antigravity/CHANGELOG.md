@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.3
+
+- Updated Home Assistant CLI (`ha`) from `6.1.1` to `6.2.0`.
+
 ## 1.10.2
 
 - Upgraded `openssl`, `libssl3t64`, and `openssl-provider-legacy` during the Docker build to remediate `CVE-2026-107494` and `CVE-2026-124709` (6 HIGH Trivy alerts in `base-debian:trixie`).
