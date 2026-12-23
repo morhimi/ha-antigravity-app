@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+reviews:
+  profile: "chill"
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^dev$"
+  path_filters:
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.svg"
+  path_instructions:
+    - path: "antigravity/config.yaml"
+      instructions: >-
+        Ensure HA App defaults (boot: auto, startup: application, stage: stable,
+        ingress_port: 8099, watchdog:) are omitted, internal port 8120/tcp stays null,
+        and stage: experimental or (Beta) naming is never committed to dev/main.
+        Check that version bumps include matching CHANGELOG.md entries and option
+        changes stay synced with translations/en.yaml, DOCS.md, and llms.txt.
+    - path: "antigravity/rootfs/usr/local/bin/agy-api-server.py"
+      instructions: >-
+        Keep zero external Python dependencies (stdlib only). Validate all inputs passed
+        to subprocess CLI flags against allowlists/regexes to prevent flag injection,
+        keep timeout handling explicit (reject 0, negatives, and booleans), and ensure
+        new/changed routes or parameters match DOCS.md, README.md, and llms.txt.
+    - path: "antigravity/rootfs/opt/antigravity/defaults/**"
+      instructions: >-
+        Bundled rules and skills must stay strictly generic (no repo hashes, LAN IPs,
+        usernames, or personal entity IDs). Global rules under defaults/rules/*.md
+        must include `trigger: always_on` YAML frontmatter.
+    - path: "antigravity/rootfs/etc/s6-overlay/**"
+      instructions: >-
+        Preserve native s6-overlay v3 layout (user-bundles.d/user/contents.d/*, no
+        cont-init.d or services.d). Avoid running sleep during clean shutdown
+        (exit codes 0 or 256) in finish scripts, and avoid shellcheck issues.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Keep lines <= 120 chars, group 3+ consecutive >> "$GITHUB_OUTPUT" redirects
+        (SC2129), avoid standalone `! cmd` (SC2251), and preserve the zero-404
+        dev -> #beta -> manual main promote flow (beta builds must never push `latest`).
+    - path: "antigravity/Dockerfile"
+      instructions: >-
+        Never run upstream `agy` install.sh with the real HOME (use a throwaway HOME
+        so it cannot pollute /root/.bashrc or /root/.profile PATH).
+chat:
+  auto_reply: true
