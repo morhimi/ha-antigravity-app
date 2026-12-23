@@ -2,12 +2,7 @@
 
 ## Supported Versions
 
-Only the latest release line of the **Antigravity CLI Home Assistant App** receives security updates and bug fixes:
-
-| Version | Supported          |
-| :------ | :----------------- |
-| 1.3.x   | :white_check_mark: |
-| < 1.3   | :x:                |
+Only the **latest release** of **Google Antigravity (Gemini AI)** published on `main` receives security updates and bug fixes (`#beta` builds are provided for testing only). Older versions do not receive backports — please update via the Home Assistant App Store.
 
 ---
 
