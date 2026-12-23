@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.4
+
+- Exported `AGY_CLI_DISABLE_AUTO_UPDATE=true` across container services (`ttyd`, `agy-remote`, `agy-api`) when `auto_update_cli: false` (and cleared it when `true`) so `agy`'s built-in background auto-updater honors the app toggle (`agy >= 1.6.2`).
+- Verified `AGY_CLI_DISABLE_AUTO_UPDATE=true` in the CI container smoke test.
+
 ## 1.10.3
 
 - Updated Home Assistant CLI (`ha`) from `6.1.1` to `6.2.0`.

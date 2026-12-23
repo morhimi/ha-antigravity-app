@@ -248,6 +248,7 @@ jobs:
             cat /run/s6/container_environment/GEMINI_API_KEY)" = "ci-test-gemini-key"
           docker exec antigravity-smoke /usr/bin/gh --version
           curl -fsS http://127.0.0.1:8120/health | jq -e '.github_auth == "invalid"'
+          test "$(docker exec antigravity-smoke cat /run/s6/container_environment/AGY_CLI_DISABLE_AUTO_UPDATE)" = "true"
           docker logs antigravity-smoke 2>&1 | grep -q "HTTP 401"
           for var_name in GH_TOKEN GITHUB_TOKEN; do
             if docker exec antigravity-smoke test -e "/run/s6/container_environment/${var_name}"; then

@@ -98,11 +98,17 @@ elif [ -x /opt/antigravity/bin/agy ]; then
     fi
 fi
 
+mkdir -p /run/s6/container_environment
 if bashio::config.true 'auto_update_cli'; then
+    rm -f /run/s6/container_environment/AGY_CLI_DISABLE_AUTO_UPDATE
     bashio::log.info "Checking for latest upstream Antigravity CLI release..."
     # shellcheck source=antigravity/rootfs/usr/local/bin/agy-remote-lib.sh
     source /usr/local/bin/agy-remote-lib.sh
     check_upstream_update
+else
+    printf 'true' > /run/s6/container_environment/AGY_CLI_DISABLE_AUTO_UPDATE
+    chmod 644 /run/s6/container_environment/AGY_CLI_DISABLE_AUTO_UPDATE
+    bashio::log.info "Auto-update disabled (exported AGY_CLI_DISABLE_AUTO_UPDATE=true)."
 fi
 
 ln -sfn /data/bin/agy /usr/local/bin/agy
