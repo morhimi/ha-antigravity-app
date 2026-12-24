@@ -12,7 +12,7 @@
 
 [![Open your Home Assistant instance and show the add app repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fmorhimi%2Fha-antigravity-app)
 
-Run **Google Antigravity CLI (`agy`)** and **Google Gemini (Pro / Flash)** 24/7 natively inside **Home Assistant OS / Supervised** as an always-on App (Add-on) — complete with **Remote Control**, **Model Context Protocol (MCP)** integration, and a **local REST API bridge (`:8120`)** for multimodal camera, doorbell video, and smart-home automations.
+Run **Google Antigravity CLI (`agy`)** and **Google Gemini / Claude models** 24/7 natively inside **Home Assistant OS / Supervised** as an always-on App (Add-on) — complete with **Remote Control**, **Model Context Protocol (MCP)** integration, and a **local REST API bridge (`:8120`)** for multimodal camera, doorbell video, and smart-home automations.
 
 ---
 
