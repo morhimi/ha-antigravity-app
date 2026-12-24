@@ -91,3 +91,12 @@ Never delete an entity solely because a dashboard card or user prompt mentioned 
 2. Search `/config` YAML (`rg -F "<entity_id>" /config/*.yaml /config/automations.yaml /config/packages/ 2>/dev/null || true`) for references in automations, scripts, templates, or helpers.
 3. Inspect Lovelace dashboard configs (`lovelace/dashboards/list` → `lovelace/config`) for cards referencing `<entity_id>`.
 4. Remove clean orphans via WebSocket (`"$HA_WS" config/entity_registry/remove '{"entity_id": "<entity_id>"}'`), never by editing `/config/.storage/core.entity_registry` while Core is running.
+
+---
+
+## 5. Debugging Gotchas
+
+- **`/media/local/` checks return `404` via Supervisor:** `http://supervisor/core/media/local/<file>` is not proxied (Supervisor only proxies `/api/...`). To inspect HTTP status or `Content-Type` headers on `/media/local/` from an add-on container, query your configured Core URL and port (e.g., `http://homeassistant:8123/media/local/<file>`, or `https://...` with certificate verification preserved when `ssl_certificate` is configured) with a long-lived access token (`Authorization: Bearer <ha_llat>`).
+- **Inspect `shell_command` output directly:** Call `POST http://supervisor/core/api/services/shell_command/<name>?return_response` to read `stdout`, `stderr`, and `returncode` during debugging (e.g., verifying `/usr/bin/ffmpeg` or diagnosing media conversion failures).
+- **Traces require the YAML `id`, not `entity_id`:** `trace/list` accepts `domain` alone (`item_id` is optional to list all traces in a domain), but when filtering `trace/list` or calling `trace/get` you must pass the automation's YAML `id` / `unique_id` (`capabilities.id`), not its slugified `entity_id` (`trace/list` silently returns `[]`, while `trace/get` returns a not-found error).
+- **Persistent notifications are not in `states`:** Modern Home Assistant does not expose `persistent_notification.*` entities via `GET /core/api/states`; track active two-way alert state with an `input_boolean` helper instead.

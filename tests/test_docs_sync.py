@@ -262,6 +262,11 @@ class TestDocsSync(unittest.TestCase):
         api_skill_text = (defaults_root / "skills" / "home-assistant-antigravity-api" / "SKILL.md").read_text(
             encoding="utf-8"
         )
+        camera_ref = (
+            defaults_root / "skills" / "home-assistant-antigravity-api" / "references" / "camera-notifications.md"
+        )
+        self.assertTrue(camera_ref.is_file(), f"Missing camera notification reference: {camera_ref}")
+        self.assertIn("references/camera-notifications.md", api_skill_text)
         for param in sorted(_extract_generate_params(self.api_server_text)):
             self.assertIn(
                 f'"{param}"',
