@@ -15,11 +15,11 @@ Replace placeholders with your own entities:
 Sending a single notification payload containing both `image:` and `attachment:` breaks on at least one OS:
 
 - **iOS:** `attachment:` **completely overrides** `image:`. If `attachment.url` points to a clip that fails to play, iOS hides the JPG snapshot and displays a broken black player (`play.slash`).
-- **Android:** The Companion App ignores `attachment:`, and `video:` renders **text-only** (no preview image or inline video player in the notification shade).
+- **Android:** The Companion App ignores `attachment:`, and `video:` cannot play MP4 inline in the notification shade (official docs describe frame previews, though in practice it can render text-only depending on Android version/codec).
 
 **Always split the payload by platform:**
 - **iOS (`notify.<NOTIFY_IOS>`):** Send `attachment: { url: /media/local/{{ clip_filename }} }` **without** `image:` when the clip succeeded; fall back to `image: /media/local/{{ snapshot_filename }}` if recording failed or timed out.
-- **Android (`notify.<NOTIFY_ANDROID>`):** Use `image: /media/local/{{ snapshot_filename }}` for a fast static preview, **or** `image: /media/local/{{ gif_filename }}` (short looping GIF, Android 14+) for animated motion inside the notification shade.
+- **Android (`notify.<NOTIFY_ANDROID>`):** Use `image: /media/local/{{ snapshot_filename }}` for a fast static preview, **or** optionally `image: /media/local/{{ gif_filename }}` (short looping GIF, Android 14+) for animated motion inside the notification shade.
 
 ---
 
@@ -54,7 +54,7 @@ Sending a single notification payload containing both `image:` and `attachment:`
 1. Take `camera.snapshot` first (`continue_on_error: true`).
 2. Call `script.turn_on` (non-blocking) on the helper script.
 3. Wait with `wait_for_trigger` for either the completion event (matching `clip_filename`) **or** the helper script returning to `off`, with `timeout: "00:00:30"` and `continue_on_timeout: true`.
-4. On timeout or failure (`not clip_ready`), emit a persistent warning and fall back cleanly to **snapshot-only** AI inference and notification.
+4. On timeout or failure (`not clip_ready`), stop the dedicated helper via `script.turn_off` (so hung runs do not exhaust `max` slots — note this stops all active runs if shared), emit a persistent warning, and fall back cleanly to **snapshot-only** AI inference and notification.
 5. Optionally add a watchdog automation triggering when the AI automation's `current` attribute stays `> 0` for `> 5` minutes.
 
 ---
@@ -99,9 +99,11 @@ doorbell_record_clip:
         duration: "{{ duration | default(18) | int(18) }}"
         lookback: "{{ lookback | default(4) | int(4) }}"
     - action: shell_command.remux_doorbell_clip
-      continue_on_error: true
       data:
         filename: "{{ clip_filename }}"
+      response_variable: remux_res
+    - condition: template
+      value_template: "{{ remux_res is defined and remux_res.get('returncode', 1) == 0 }}"
     - event: doorbell_clip_recorded
       event_data:
         clip_filename: "{{ clip_filename }}"
@@ -146,6 +148,12 @@ doorbell_record_clip:
       - condition: template
         value_template: "{{ not clip_ready }}"
     then:
+      # For a helper dedicated to this mode: single automation, stop the hung run so slots
+      # do not exhaust (note: script.turn_off stops all active runs of a parallel script).
+      - action: script.turn_off
+        continue_on_error: true
+        target:
+          entity_id: script.doorbell_record_clip
       - action: persistent_notification.create
         data:
           notification_id: doorbell_clip_timeout

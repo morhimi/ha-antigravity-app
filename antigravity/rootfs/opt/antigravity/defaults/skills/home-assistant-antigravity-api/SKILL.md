@@ -168,7 +168,7 @@ automation:
 
 When wiring `rest_command.antigravity_generate` to doorbell or security camera notifications, follow [references/camera-notifications.md](./references/camera-notifications.md) for the complete gotchas and copy-pasteable `shell_command`, `scripts.yaml`, and `automations.yaml` snippets:
 
-- **Split notification payloads by OS** (never combine `image:` and `attachment:` in one call): iOS `attachment:` hides `image:` on failure, while Android ignores `attachment:` and renders `video:` as text-only.
+- **Split notification payloads by OS** (never combine `image:` and `attachment:` in one call): iOS `attachment:` hides `image:` on failure, while Android ignores `attachment:` and `video:` cannot play MP4 inline (prefer `image:` with JPG or optional GIF).
 - **iOS MP4 playback:** Remux `camera.record` output from fragmented MP4 (`fMP4`) to progressive MP4 with `/usr/bin/ffmpeg -c copy -movflags +faststart`, and **omit `content-type: mp4`** inside `attachment:`.
 - **Android motion preview:** Generate a compact looping GIF (`6s`, `480px`, `6 fps`, `max_colors=96`) **only after AI filtering passes**, check `returncode == 0` with JPG fallback, and include `*.gif` in `/media` retention cleanup.
 - **Prevent `camera.record` hangs:** Offload `camera.record` + remux into a `mode: parallel` helper script triggered via `script.turn_on`, wait with `wait_for_trigger` (`timeout: "00:00:30"`), and fall back to snapshot-only inference on timeout.
