@@ -5,6 +5,7 @@
 - Applied Debian security upgrades (`apt-get upgrade -y`) during the Docker build to remediate base-image OS CVEs (`libc6`, `libc-bin`, `passwd`, `login.defs`, and future Debian security updates automatically).
 - Removed the unused `/usr/bin/tempio` binary inherited from the base image to eliminate its upstream Go CVEs, bringing Trivy `CRITICAL`/`HIGH` container alerts to zero.
 - Enabled `Lint, Security & Smoke Test` on pushes to `main` so GitHub's default Security tab stays in sync after stable promotions.
+- Upgraded `agy-sync-defaults` with deterministic 3-way auto-merge (`git merge-file`) against a cached baseline (`.bundled-defaults.base/`), pending conflict tracking (`.bundled-defaults.pending`), `status`/`diff`/`ack`/`banner` subcommands, an Ingress welcome banner notice, and agent merge guidance in `home-assistant-environment.md`.
 
 ## 1.10.5
 
