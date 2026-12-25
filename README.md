@@ -31,7 +31,7 @@ Run **Google Antigravity CLI (`agy`)** and **Google Gemini / Claude models** 24/
 - **Full Persistence Across Updates & Reboots (`/data`)**:
   Google OAuth tokens, conversation transcripts, skills, rules, plugins, SSH keys (`/data/.ssh/id_ed25519`), user tools (`/data/.local`), workspace files (`/data/workspace`), and in-place CLI self-updates persist across container restarts and App upgrades.
 - **Built-In Home Assistant Rule & Skills (Upgrade-Safe)**:
-  Bundles generic Antigravity knowledge out of the box (`home-assistant-environment.md` global rule plus `home-assistant-core-admin` with zero-dependency WebSocket client `ha_ws.py`, `home-assistant-antigravity-api`, and `home-assistant-recorder-optimization`) synced via SHA-256 manifest so user edits and custom skills are never overwritten.
+  Bundles generic Antigravity knowledge out of the box (`home-assistant-environment.md` global rule plus `home-assistant-core-admin` with zero-dependency WebSocket client `ha_ws.py`, `home-assistant-antigravity-api`, and `home-assistant-recorder-optimization`), synced via `agy-sync-defaults` with 3-way auto-merge and `status|diff|ack` conflict handling so user edits and custom skills are never overwritten.
 - **Pre-Installed Smart-Home & Developer Tooling**:
   Built on Debian 13 (`trixie`) for `amd64` and `aarch64` (`ghcr.io/morhimi/app-antigravity`) with the official `ha` CLI, `gh` (GitHub CLI, with optional `github_token` PAT support), `git`, `python3`, `ripgrep`, `jq`, `curl`, and `openssh-client`.
 

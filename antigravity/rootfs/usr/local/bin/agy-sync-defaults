@@ -1,26 +1,48 @@
 #!/usr/bin/env python3
 """Sync bundled Antigravity rules and skills safely into persistent `/data/.gemini/config`.
 
-Tracks bundled defaults with a per-file SHA-256 manifest (`.bundled-defaults.sha256`):
-  - Missing target file      -> install bundled file and record SHA-256.
-  - Matching recorded hash   -> safe upgrade to newer bundled version.
-  - Modified / custom target -> preserve user file untouched and log a notice.
+Tracks bundled defaults with a per-file SHA-256 manifest (`.bundled-defaults.sha256`),
+a cached baseline snapshot (`.bundled-defaults.base/`), and a pending-conflicts index
+(`.bundled-defaults.pending`):
+  - Missing target file          -> install bundled file, snapshot base, record SHA-256.
+  - Matching recorded hash       -> fast-forward upgrade to newer bundled version.
+  - Modified copy + unchanged    -> preserve silently (no upstream change since install/ack).
+  - Modified copy + new bundled  -> run `git merge-file` 3-way merge against cached base:
+      - Clean merge (exit 0)     -> write merged file, advance base snapshot & manifest.
+      - Conflict / unmergeable   -> preserve user file untouched and record in pending index.
 User-created rules and skills outside the bundle are never deleted.
+
+Subcommands:
+  sync (default)   Sync bundled defaults using 3-way merge when possible.
+  status           List customized bundled files with pending upstream updates.
+  diff [files...]  Show upstream diff (previous bundled -> new bundled, or local -> new).
+  ack [files...]   Mark file(s) (or `--all`) reviewed and advance base snapshot without
+                   modifying the user's customized copy.
+  banner           Print a concise ANSI notice line for `agy-welcome` when updates pend.
 """
 
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
+import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 DEFAULT_SRC_DIR = "/opt/antigravity/defaults"
 DEFAULT_DST_DIR = "/data/.gemini/config"
 DEFAULT_MANIFEST_NAME = ".bundled-defaults.sha256"
+DEFAULT_BASE_DIR_NAME = ".bundled-defaults.base"
+DEFAULT_PENDING_NAME = ".bundled-defaults.pending"
 SUBDIRS = ("rules", "skills")
+
+ANSI_YELLOW = "\033[1;33m"
+ANSI_DIM = "\033[0;90m"
+ANSI_RESET = "\033[0m"
 
 
 def _sha256_file(path: Path) -> str:
@@ -29,6 +51,36 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _is_text_file(path: Path) -> bool:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return False
+    if b"\x00" in data:
+        return False
+    try:
+        data.decode()
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _copy_atomic(src_file: Path, dst_file: Path) -> None:
+    dst_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dst_file.with_name(f".{dst_file.name}.tmp")
+    shutil.copyfile(src_file, tmp_path)
+    shutil.copystat(src_file, tmp_path)
+    os.replace(tmp_path, dst_file)
+
+
+def _write_bytes_atomic(dst_file: Path, content: bytes, mode: int) -> None:
+    dst_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dst_file.with_name(f".{dst_file.name}.tmp")
+    tmp_path.write_bytes(content)
+    os.chmod(tmp_path, mode)
+    os.replace(tmp_path, dst_file)
 
 
 def _load_manifest(manifest_path: Path) -> dict[str, str]:
@@ -59,65 +111,349 @@ def _write_manifest(manifest_path: Path, records: dict[str, str]) -> None:
     os.replace(tmp_path, manifest_path)
 
 
-def sync_defaults(src_dir: Path, dst_dir: Path, manifest_path: Path) -> dict[str, list[str]]:
-    """Sync `rules/` and `skills/` from `src_dir` into `dst_dir` without clobbering user edits."""
-    old_manifest = _load_manifest(manifest_path)
-    new_manifest: dict[str, str] = {}
+def _load_pending(pending_path: Path) -> dict[str, dict[str, str | None]]:
+    try:
+        raw = pending_path.read_text(encoding="utf-8")
+        parsed = json.loads(raw)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    result: dict[str, dict[str, str | None]] = {}
+    for key, val in parsed.items():
+        if isinstance(key, str) and isinstance(val, dict):
+            result[key] = {
+                "bundled_sha256": val.get("bundled_sha256") if isinstance(val.get("bundled_sha256"), str) else None,
+                "base_sha256": val.get("base_sha256") if isinstance(val.get("base_sha256"), str) else None,
+                "reason": val.get("reason") if isinstance(val.get("reason"), str) else "conflict",
+            }
+    return result
 
-    installed: list[str] = []
-    updated: list[str] = []
-    unchanged: list[str] = []
-    preserved: list[str] = []
 
+def _write_pending(pending_path: Path, pending: dict[str, dict[str, str | None]]) -> None:
+    if not pending:
+        pending_path.unlink(missing_ok=True)
+        return
+    pending_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = pending_path.with_name(f"{pending_path.name}.tmp")
+    tmp_path.write_text(json.dumps(pending, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, pending_path)
+
+
+def _resolve_safe_rel(root: Path, rel_path: str) -> Path | None:
+    normalized = rel_path.strip().replace("\\", "/")
+    if not normalized or normalized.startswith("/"):
+        return None
+    parts = Path(normalized).parts
+    if any(part in ("..", "") for part in parts):
+        return None
+    root_resolved = root.resolve()
+    candidate = (root_resolved / normalized).resolve()
+    if not candidate.is_relative_to(root_resolved):
+        return None
+    return candidate
+
+
+def _try_three_way_merge(local_file: Path, base_file: Path, bundled_file: Path) -> tuple[str, bytes | None]:
+    """Attempt a clean 3-way text merge via `git merge-file -p`."""
+    if not (_is_text_file(local_file) and _is_text_file(base_file) and _is_text_file(bundled_file)):
+        return ("unmergeable", None)
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return ("unmergeable", None)
+    try:
+        proc = subprocess.run(
+            [git_bin, "merge-file", "-p", str(local_file), str(base_file), str(bundled_file)],
+            capture_output=True,
+            check=False,
+            timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ("unmergeable", None)
+    if proc.returncode == 0:
+        return ("merged", proc.stdout)
+    if proc.returncode > 0:
+        return ("conflict", None)
+    return ("unmergeable", None)
+
+
+def _collect_bundled_files(src_dir: Path) -> list[tuple[str, Path]]:
     src_files: list[tuple[str, Path]] = []
     for sub in SUBDIRS:
         sub_dir = src_dir / sub
         if not sub_dir.is_dir():
             continue
         for file_path in sorted(p for p in sub_dir.rglob("*") if p.is_file()):
-            if "__pycache__" in file_path.parts or file_path.suffix in (".pyc", ".pyo") or file_path.name == ".DS_Store":
+            if (
+                "__pycache__" in file_path.parts
+                or file_path.suffix in (".pyc", ".pyo")
+                or file_path.name == ".DS_Store"
+            ):
                 continue
             rel_path = file_path.relative_to(src_dir).as_posix()
             src_files.append((rel_path, file_path))
+    return sorted(src_files, key=lambda item: item[0])
 
-    for rel_path, src_file in sorted(src_files, key=lambda item: item[0]):
+
+def sync_defaults(
+    src_dir: Path,
+    dst_dir: Path,
+    manifest_path: Path,
+    base_dir: Path | None = None,
+    pending_path: Path | None = None,
+) -> dict[str, list[str]]:
+    """Sync `rules/` and `skills/` from `src_dir` into `dst_dir` with 3-way auto-merge."""
+    resolved_base = base_dir if base_dir is not None else manifest_path.with_name(DEFAULT_BASE_DIR_NAME)
+    resolved_pending = pending_path if pending_path is not None else manifest_path.with_name(DEFAULT_PENDING_NAME)
+
+    old_manifest = _load_manifest(manifest_path)
+    new_manifest: dict[str, str] = {}
+    new_pending: dict[str, dict[str, str | None]] = {}
+
+    installed: list[str] = []
+    updated: list[str] = []
+    merged: list[str] = []
+    unchanged: list[str] = []
+    preserved: list[str] = []
+    pending: list[str] = []
+
+    for rel_path, src_file in _collect_bundled_files(src_dir):
         dst_file = dst_dir / rel_path
+        base_file = resolved_base / rel_path
         bundled_hash = _sha256_file(src_file)
         recorded_hash = old_manifest.get(rel_path)
 
+        # 1. Missing target file -> install and snapshot baseline.
         if not dst_file.exists():
-            dst_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_file, dst_file)
+            _copy_atomic(src_file, dst_file)
+            _copy_atomic(src_file, base_file)
             new_manifest[rel_path] = bundled_hash
             installed.append(rel_path)
             continue
 
         current_hash = _sha256_file(dst_file)
+        # 2. Target already matches the bundled file.
         if current_hash == bundled_hash:
             shutil.copystat(src_file, dst_file)
+            if not base_file.is_file() or _sha256_file(base_file) != bundled_hash:
+                _copy_atomic(src_file, base_file)
             new_manifest[rel_path] = bundled_hash
             unchanged.append(rel_path)
-        elif recorded_hash is not None and current_hash == recorded_hash:
-            dst_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_file, dst_file)
+            continue
+
+        # 3. Unmodified copy of previously bundled version -> fast-forward upgrade.
+        if recorded_hash is not None and current_hash == recorded_hash:
+            _copy_atomic(src_file, dst_file)
+            _copy_atomic(src_file, base_file)
             new_manifest[rel_path] = bundled_hash
             updated.append(rel_path)
-        else:
-            if recorded_hash is not None:
-                new_manifest[rel_path] = recorded_hash
+            continue
+
+        # 4a. User modified file, but bundled file has not changed since last install/ack.
+        if recorded_hash == bundled_hash:
+            if not base_file.is_file() or _sha256_file(base_file) != bundled_hash:
+                _copy_atomic(src_file, base_file)
+            new_manifest[rel_path] = recorded_hash
             preserved.append(rel_path)
+            continue
+
+        # 4b. Both user and bundled file changed with a valid cached base -> try 3-way merge.
+        if recorded_hash is not None and base_file.is_file() and _sha256_file(base_file) == recorded_hash:
+            status, merged_bytes = _try_three_way_merge(dst_file, base_file, src_file)
+            if status == "merged" and merged_bytes is not None:
+                merged_mode = (dst_file.stat().st_mode & 0o777) | (src_file.stat().st_mode & 0o111)
+                _write_bytes_atomic(dst_file, merged_bytes, merged_mode)
+                _copy_atomic(src_file, base_file)
+                new_manifest[rel_path] = bundled_hash
+                merged.append(rel_path)
+                continue
+            new_manifest[rel_path] = recorded_hash
+            new_pending[rel_path] = {
+                "bundled_sha256": bundled_hash,
+                "base_sha256": recorded_hash,
+                "reason": status,
+            }
+            preserved.append(rel_path)
+            pending.append(rel_path)
+            continue
+
+        # 4c. Modified or pre-existing file without a matching base snapshot.
+        if recorded_hash is not None:
+            new_manifest[rel_path] = recorded_hash
+        new_pending[rel_path] = {
+            "bundled_sha256": bundled_hash,
+            "base_sha256": recorded_hash,
+            "reason": "no_base",
+        }
+        preserved.append(rel_path)
+        pending.append(rel_path)
 
     _write_manifest(manifest_path, new_manifest)
+    _write_pending(resolved_pending, new_pending)
     return {
         "installed": installed,
         "updated": updated,
+        "merged": merged,
         "unchanged": unchanged,
         "preserved": preserved,
+        "pending": pending,
     }
+
+
+def format_banner_line(pending: dict[str, dict[str, str | None]], use_color: bool = True) -> str:
+    """Render a compact status line for `agy-welcome` when upstream updates await merge."""
+    count = len(pending)
+    if count == 0:
+        return ""
+    noun = "file has" if count == 1 else "files have"
+    msg = f"{count} customized {noun} upstream updates"
+    hint = "(run 'agy-sync-defaults diff' or ask agy to merge)"
+    if use_color:
+        return f"  Defaults Sync : {ANSI_YELLOW}{msg}{ANSI_RESET} {ANSI_DIM}{hint}{ANSI_RESET}"
+    return f"  Defaults Sync : {msg} {hint}"
+
+
+def _cmd_status(pending_path: Path) -> int:
+    pending = _load_pending(pending_path)
+    if not pending:
+        sys.stdout.write("All bundled defaults are up to date (no pending updates).\n")
+        return 0
+    sys.stdout.write(f"{len(pending)} customized bundled file(s) have pending upstream updates:\n")
+    for rel_path in sorted(pending):
+        reason = pending[rel_path].get("reason") or "conflict"
+        sys.stdout.write(f"  - {rel_path} ({reason})\n")
+    sys.stdout.write(
+        "Run 'agy-sync-defaults diff [file]' to inspect upstream changes, "
+        "then 'agy-sync-defaults ack <file|--all>' after merging or reviewing.\n"
+    )
+    return 0
+
+
+def _cmd_diff(
+    src_dir: Path,
+    dst_dir: Path,
+    base_dir: Path,
+    pending_path: Path,
+    requested_files: list[str],
+) -> int:
+    pending = _load_pending(pending_path)
+    targets = requested_files if requested_files else sorted(pending)
+    if not targets:
+        sys.stdout.write("No pending bundled default updates to diff.\n")
+        return 0
+
+    exit_code = 0
+    for raw_rel in targets:
+        rel_path = raw_rel.strip().replace("\\", "/")
+        src_file = _resolve_safe_rel(src_dir, rel_path)
+        dst_file = _resolve_safe_rel(dst_dir, rel_path)
+        base_file = _resolve_safe_rel(base_dir, rel_path)
+        if src_file is None or dst_file is None or base_file is None or not src_file.is_file():
+            sys.stderr.write(f"Invalid or unknown bundled default path: {raw_rel}\n")
+            exit_code = 1
+            continue
+
+        if base_file.is_file():
+            old_file, old_label = base_file, f"previous-bundled/{rel_path}"
+            header = f"=== {rel_path} (upstream delta; local copy: {dst_file}) ===\n"
+        elif dst_file.is_file():
+            old_file, old_label = dst_file, f"local/{rel_path}"
+            header = f"=== {rel_path} (local vs new bundled; no cached base) ===\n"
+        else:
+            sys.stderr.write(f"Target file not found for diff: {dst_file}\n")
+            exit_code = 1
+            continue
+
+        if not (_is_text_file(old_file) and _is_text_file(src_file)):
+            sys.stdout.write(header)
+            sys.stdout.write("Binary or non-UTF-8 file differs; inspect manually.\n")
+            continue
+
+        old_lines = old_file.read_text(encoding="utf-8").splitlines(keepends=True)
+        new_lines = src_file.read_text(encoding="utf-8").splitlines(keepends=True)
+        diff_lines = list(
+            difflib.unified_diff(
+                old_lines,
+                new_lines,
+                fromfile=old_label,
+                tofile=f"new-bundled/{rel_path}",
+            )
+        )
+        sys.stdout.write(header)
+        if diff_lines:
+            sys.stdout.writelines(diff_lines)
+            if not diff_lines[-1].endswith("\n"):
+                sys.stdout.write("\n")
+        else:
+            sys.stdout.write("(no content difference)\n")
+    return exit_code
+
+
+def _cmd_ack(
+    src_dir: Path,
+    manifest_path: Path,
+    base_dir: Path,
+    pending_path: Path,
+    requested_files: list[str],
+    ack_all: bool,
+) -> int:
+    if ack_all and requested_files:
+        sys.stderr.write("Specify either --all or explicit file paths, not both.\n")
+        return 2
+    if not ack_all and not requested_files:
+        sys.stderr.write("Usage: agy-sync-defaults ack <rel_path...> | --all\n")
+        return 2
+
+    manifest = _load_manifest(manifest_path)
+    pending = _load_pending(pending_path)
+    targets = sorted(pending) if ack_all else requested_files
+    if not targets:
+        sys.stdout.write("No pending bundled default updates to acknowledge.\n")
+        return 0
+
+    acked = 0
+    exit_code = 0
+    for raw_rel in targets:
+        rel_path = raw_rel.strip().replace("\\", "/")
+        src_file = _resolve_safe_rel(src_dir, rel_path)
+        base_file = _resolve_safe_rel(base_dir, rel_path)
+        if src_file is None or base_file is None:
+            sys.stderr.write(f"Invalid bundled default path: {raw_rel}\n")
+            exit_code = 1
+            continue
+        if not src_file.is_file():
+            if ack_all:
+                pending.pop(rel_path, None)
+                continue
+            sys.stderr.write(f"Bundled default file not found: {raw_rel}\n")
+            exit_code = 1
+            continue
+
+        manifest[rel_path] = _sha256_file(src_file)
+        _copy_atomic(src_file, base_file)
+        pending.pop(rel_path, None)
+        acked += 1
+        sys.stdout.write(f"Acknowledged: {rel_path}\n")
+
+    _write_manifest(manifest_path, manifest)
+    _write_pending(pending_path, pending)
+    if ack_all and acked == 0:
+        sys.stdout.write("No pending bundled default updates to acknowledge.\n")
+    return exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sync bundled Antigravity default rules and skills safely.")
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default="sync",
+        choices=("sync", "status", "diff", "ack", "banner"),
+        help="Action to perform (default: sync).",
+    )
+    parser.add_argument("files", nargs="*", help="Relative path(s) under rules/ or skills/ for diff or ack.")
+    parser.add_argument("--all", action="store_true", help="Acknowledge all pending bundled default updates.")
     parser.add_argument("--src", default=os.environ.get("AGY_DEFAULTS_SRC") or DEFAULT_SRC_DIR)
     parser.add_argument("--dst", default=os.environ.get("AGY_DEFAULTS_DST") or DEFAULT_DST_DIR)
     parser.add_argument("--manifest", default=os.environ.get("AGY_DEFAULTS_MANIFEST") or "")
@@ -126,20 +462,48 @@ def main(argv: list[str] | None = None) -> int:
     src_dir = Path(args.src)
     dst_dir = Path(args.dst)
     manifest_path = Path(args.manifest) if args.manifest else (dst_dir / DEFAULT_MANIFEST_NAME)
+    base_dir = manifest_path.with_name(DEFAULT_BASE_DIR_NAME)
+    pending_path = manifest_path.with_name(DEFAULT_PENDING_NAME)
+
+    if args.command == "banner":
+        line = format_banner_line(_load_pending(pending_path), use_color=True)
+        if line:
+            sys.stdout.write(line + "\n")
+        return 0
+
+    if args.command == "status":
+        return _cmd_status(pending_path)
 
     if not src_dir.is_dir():
         sys.stderr.write(f"Defaults directory not found: {src_dir}\n")
         return 1
 
-    result = sync_defaults(src_dir, dst_dir, manifest_path)
+    if args.command == "diff":
+        return _cmd_diff(src_dir, dst_dir, base_dir, pending_path, args.files)
+
+    if args.command == "ack":
+        return _cmd_ack(src_dir, manifest_path, base_dir, pending_path, args.files, args.all)
+
+    result = sync_defaults(src_dir, dst_dir, manifest_path, base_dir=base_dir, pending_path=pending_path)
+    pending_set = set(result["pending"])
+    for rel_path in result["merged"]:
+        sys.stderr.write(f"Auto-merged bundled update into customized file: {rel_path}\n")
     for rel_path in result["preserved"]:
-        sys.stderr.write(f"Preserving user-modified bundled file: {rel_path}\n")
+        if rel_path in pending_set:
+            sys.stderr.write(
+                f"Preserving user-modified bundled file: {rel_path} "
+                "(upstream update pending; run 'agy-sync-defaults diff')\n"
+            )
+        else:
+            sys.stderr.write(f"Preserving user-modified bundled file: {rel_path}\n")
 
     sys.stdout.write(
         f"installed={len(result['installed'])} "
         f"updated={len(result['updated'])} "
+        f"merged={len(result['merged'])} "
         f"unchanged={len(result['unchanged'])} "
-        f"preserved={len(result['preserved'])}\n"
+        f"preserved={len(result['preserved'])} "
+        f"pending={len(result['pending'])}\n"
     )
     return 0
 

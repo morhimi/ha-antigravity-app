@@ -45,6 +45,9 @@ print_banner() {
     if gh_banner="$(/usr/local/bin/agy-github-auth banner 2>/dev/null)" && [ -n "${gh_banner}" ]; then
         printf "%s\n" "${gh_banner}"
     fi
+    if defaults_banner="$(/usr/local/bin/agy-sync-defaults banner 2>/dev/null)" && [ -n "${defaults_banner}" ]; then
+        printf "%s\n" "${defaults_banner}"
+    fi
     printf "\033[1;36m------------------------------------------------------------------\033[0m\n"
     /usr/local/bin/agy remote-control status 2>&1 || true
     if is_signed_in; then

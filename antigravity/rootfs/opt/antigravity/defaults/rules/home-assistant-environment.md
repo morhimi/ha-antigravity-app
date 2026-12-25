@@ -9,6 +9,7 @@ description: Core Home Assistant container paths, control planes, and configurat
 - `/homeassistant` (symlinked at `/config`): Persistent Home Assistant configuration (`rw`).
 - `/media`, `/share`, `/backup`, `/local_apps`, `/app_configs` (`rw`), and `/ssl` (`ro`): Persistent mapped host volumes.
 - `/data` (`/data/.gemini`, `/data/.ssh`, `/data/.local`, `/data/workspace`, `/data/bin/agy`, `/data/.gitconfig`): Persisted via `/root/...` symlinks across App rebuilds. Never store persistent work in ad-hoc `/root/<dir>` paths outside these symlinks.
+- **Bundled rule/skill updates**: On App upgrades, `agy-sync-defaults` auto-merges non-conflicting upstream updates into customized bundled files via 3-way merge and records conflicts in `/data/.gemini/config/.bundled-defaults.pending`. When asked to merge bundled updates (or if `.bundled-defaults.pending` exists), run `agy-sync-defaults diff`, semantically merge the new upstream additions into the user's file without dropping customizations, and run `agy-sync-defaults ack <rel_path>`.
 
 ## Available Control Planes
 - **Home Assistant REST & Supervisor APIs**: Authenticate with `Authorization: Bearer $SUPERVISOR_TOKEN` against `http://supervisor/core/api/...` (Core) and `http://supervisor/...` (Supervisor Apps/OS/logs).
