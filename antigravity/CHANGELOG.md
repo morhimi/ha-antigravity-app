@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.6
+
+- Applied Debian security upgrades (`apt-get upgrade -y`) during the Docker build to remediate base-image OS CVEs (`libc6`, `libc-bin`, `passwd`, `login.defs`, and future Debian security updates automatically).
+- Removed the unused `/usr/bin/tempio` binary inherited from the base image to eliminate its upstream Go CVEs, bringing Trivy `CRITICAL`/`HIGH` container alerts to zero.
+- Enabled `Lint, Security & Smoke Test` on pushes to `main` so GitHub's default Security tab stays in sync after stable promotions.
+
 ## 1.10.5
 
 - Added a bundled cross-platform iOS & Android camera/doorbell AI notification reference (`references/camera-notifications.md`) under `home-assistant-antigravity-api` covering OS-split notification payloads, iOS fragmented-MP4 (`fMP4`) faststart remuxing without `content-type: mp4`, optional post-AI-filter Android GIF previews with JPG fallback, and hang-safe `mode: parallel` `camera.record` orchestration with bounded `wait_for_trigger` and timeout recovery.
