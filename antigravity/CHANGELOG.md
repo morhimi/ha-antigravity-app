@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.5
+
+- Added a bundled cross-platform iOS & Android camera/doorbell AI notification reference (`references/camera-notifications.md`) under `home-assistant-antigravity-api` covering OS-split notification payloads, iOS fragmented-MP4 (`fMP4`) faststart remuxing without `content-type: mp4`, optional post-AI-filter Android GIF previews with JPG fallback, and hang-safe `mode: parallel` `camera.record` orchestration with bounded `wait_for_trigger` and timeout recovery.
+- Added Home Assistant debugging gotchas to the bundled `home-assistant-core-admin` skill (`/media/local/` checks against Core with LLAT and TLS awareness, `shell_command` `?return_response`, `trace/list` vs `trace/get` YAML `id` behavior, and `persistent_notification.*` state visibility).
+- Refreshed the base image with the latest upstream `agy` CLI (`1.6.4`) and updated root `README.md` model wording.
+
 ## 1.10.4
 
 - Exported `AGY_CLI_DISABLE_AUTO_UPDATE=true` across container services (`ttyd`, `agy-remote`, `agy-api`) when `auto_update_cli: false` (and cleared it when `true`) so `agy`'s built-in background auto-updater honors the app toggle (`agy >= 1.6.2`).
