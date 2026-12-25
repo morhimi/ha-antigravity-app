@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.10.6
+## 1.11.0
 
 - Applied Debian security upgrades (`apt-get upgrade -y`) during the Docker build to remediate base-image OS CVEs (`libc6`, `libc-bin`, `passwd`, `login.defs`, and future Debian security updates automatically).
 - Removed the unused `/usr/bin/tempio` binary inherited from the base image to eliminate its upstream Go CVEs, bringing Trivy `CRITICAL`/`HIGH` container alerts to zero.
