@@ -9,22 +9,25 @@ ARG TARGETARCH
 ARG TTYD_VERSION=1.7.7
 ARG HA_CLI_VERSION=6.2.0
 
-# Install developer and system administration packages
+# Install developer and system administration packages, apply Debian security updates,
+# and remove unused base-image /usr/bin/tempio (Go binary with upstream CVEs)
+# hadolint ignore=DL3005
 RUN \
     apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+        -o Dpkg::Options::="--force-confdef" \
+        -o Dpkg::Options::="--force-confold" \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         dnsutils \
         fd-find \
         gh \
         git \
         iputils-ping \
         less \
-        libssl3t64 \
         nano \
         netcat-openbsd \
         openssh-client \
         openssl \
-        openssl-provider-legacy \
         procps \
         python3 \
         python3-pip \
@@ -34,7 +37,7 @@ RUN \
         tmux \
         vim-tiny \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /usr/bin/tempio
 
 # Install ttyd (Ingress web terminal) and Home Assistant CLI (ha)
 RUN \
