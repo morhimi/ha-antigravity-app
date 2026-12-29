@@ -3,6 +3,7 @@
 [![GitHub Release](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/version.svg)](https://github.com/morhimi/ha-antigravity-app/releases)
 [![Active Installs](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/active-installs.svg)](https://analytics.home-assistant.io/)
 [![GitHub Stars](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/stars.svg)](https://github.com/morhimi/ha-antigravity-app/stargazers)
+[![GHCR Downloads](https://raw.githubusercontent.com/morhimi/ha-antigravity-app/badges/downloads.svg)](https://github.com/morhimi/ha-antigravity-app/pkgs/container/app-antigravity)
 [![Build & Publish](https://github.com/morhimi/ha-antigravity-app/actions/workflows/builder.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/builder.yaml)
 [![Lint, Security & Smoke Test](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/lint.yaml)
 [![Auto-Update Upstream Dependencies](https://github.com/morhimi/ha-antigravity-app/actions/workflows/auto-update.yaml/badge.svg)](https://github.com/morhimi/ha-antigravity-app/actions/workflows/auto-update.yaml)
