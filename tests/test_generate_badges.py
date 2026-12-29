@@ -65,6 +65,8 @@ class TestGenerateBadges(unittest.TestCase):
         self.assertEqual(badges_mod.format_compact_count("1000"), "1k")
         self.assertEqual(badges_mod.format_compact_count("2805"), "2.8k")
         self.assertEqual(badges_mod.format_compact_count("12400"), "12k")
+        self.assertEqual(badges_mod.format_compact_count("999499"), "999k")
+        self.assertEqual(badges_mod.format_compact_count("999500"), "1M")
         self.assertEqual(badges_mod.format_compact_count("1500000"), "1.5M")
         self.assertEqual(badges_mod.format_compact_count("2.8k"), "2.8k")
 

@@ -149,7 +149,7 @@ def format_compact_count(raw: str) -> str:
         return str(value)
     if value < 10_000:
         return f"{value / 1000:.1f}".rstrip("0").rstrip(".") + "k"
-    if value < 1_000_000:
+    if value < 999_500:
         return f"{round(value / 1000)}k"
     return f"{value / 1_000_000:.1f}".rstrip("0").rstrip(".") + "M"
 
