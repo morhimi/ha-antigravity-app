@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import datetime as dt
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -34,7 +36,17 @@ ICONS: dict[str, tuple[str, str]] = {
             "0 3.5zm5.6-1.9a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5z"
         ),
     ),
+    "download": (
+        "0 0 24 24",
+        (
+            "M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 "
+            "1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42L11 13.59V4a1 1 0 0 1 1-1z"
+            "M5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"
+        ),
+    ),
 }
+
+HISTORY_HEADER = ["timestamp_utc", "version", "installs", "stars", "downloads"]
 
 NARROW_CHARS = set("iljtfrI1.,:;!'|()[]{}")
 WIDE_CHARS = set("mwMWGOQD@#%&")
@@ -128,12 +140,63 @@ def render_badge_svg(
     )
 
 
+def format_compact_count(raw: str) -> str:
+    """Format non-negative integer strings compactly for badges (e.g. 2805 -> 2.8k)."""
+    if not raw.isdigit():
+        return raw
+    value = int(raw)
+    if value < 1000:
+        return str(value)
+    if value < 10_000:
+        return f"{value / 1000:.1f}".rstrip("0").rstrip(".") + "k"
+    if value < 999_500:
+        return f"{round(value / 1000)}k"
+    return f"{value / 1_000_000:.1f}".rstrip("0").rstrip(".") + "M"
+
+
+def append_metrics_history(
+    history_path: Path,
+    *,
+    timestamp: str,
+    version: str | None = None,
+    installs: str | None = None,
+    stars: str | None = None,
+    downloads: str | None = None,
+) -> bool:
+    """Append a metrics snapshot row to CSV unless identical to the latest row on the same UTC day."""
+    row = [
+        timestamp,
+        version or "",
+        installs or "",
+        stars or "",
+        downloads or "",
+    ]
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not history_path.exists() or history_path.stat().st_size == 0
+
+    if not write_header:
+        with history_path.open("r", encoding="utf-8", newline="") as fh:
+            rows = list(csv.reader(fh))
+        if len(rows) >= 2:
+            last = rows[-1]
+            if len(last) == len(HISTORY_HEADER) and last[0][:10] == timestamp[:10] and last[1:] == row[1:]:
+                return False
+
+    with history_path.open("a", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        if write_header:
+            writer.writerow(HISTORY_HEADER)
+        writer.writerow(row)
+    return True
+
+
 def generate_badges(
     out_dir: Path,
     *,
     version: str | None = None,
     installs: str | None = None,
     stars: str | None = None,
+    downloads: str | None = None,
 ) -> list[Path]:
     """Generate static SVG badge files in `out_dir` without clobbering omitted dynamic badges."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -150,6 +213,8 @@ def generate_badges(
         static_specs.append(("active-installs.svg", "active installs", installs, "#41BDF5", "home-assistant"))
     if stars:
         static_specs.append(("stars.svg", "stars", stars, "#d97706", "github"))
+    if downloads:
+        static_specs.append(("downloads.svg", "downloads", format_compact_count(downloads), "#2496ed", "download"))
 
     for filename, label, msg, color, icon in static_specs:
         target = out_dir / filename
@@ -165,16 +230,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", default="", help="App release version string (e.g. v1.9.0).")
     parser.add_argument("--installs", default="", help="Active install count from HA Analytics.")
     parser.add_argument("--stars", default="", help="GitHub repository star count.")
+    parser.add_argument("--downloads", default="", help="Total GHCR container image downloads.")
+    parser.add_argument("--history", default="", help="Optional CSV path to append metric snapshots.")
+    parser.add_argument("--timestamp", default="", help="Optional ISO-8601 UTC timestamp override for history.")
     args = parser.parse_args(argv)
+
+    version = args.version.strip() or None
+    installs = args.installs.strip() or None
+    stars = args.stars.strip() or None
+    downloads = args.downloads.strip() or None
 
     written = generate_badges(
         Path(args.out_dir),
-        version=args.version.strip() or None,
-        installs=args.installs.strip() or None,
-        stars=args.stars.strip() or None,
+        version=version,
+        installs=installs,
+        stars=stars,
+        downloads=downloads,
     )
     for path in written:
         print(path)
+
+    if args.history.strip():
+        ts = args.timestamp.strip() or dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        append_metrics_history(
+            Path(args.history.strip()),
+            timestamp=ts,
+            version=version,
+            installs=installs,
+            stars=stars,
+            downloads=downloads,
+        )
     return 0
 
 
