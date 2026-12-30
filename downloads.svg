@@ -1,16 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="125" height="20" role="img" aria-label="downloads: 2.9k">
-  <title>downloads: 2.9k</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="114" height="20" role="img" aria-label="downloads: 3k">
+  <title>downloads: 3k</title>
   <linearGradient id="s" x2="0" y2="100%">
     <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>
     <stop offset="1" stop-opacity=".1"/>
   </linearGradient>
   <clipPath id="r">
-    <rect width="125" height="20" rx="3" fill="#fff"/>
+    <rect width="114" height="20" rx="3" fill="#fff"/>
   </clipPath>
   <g clip-path="url(#r)">
     <rect width="88" height="20" fill="#555"/>
-    <rect x="88" width="37" height="20" fill="#2496ed"/>
-    <rect width="125" height="20" fill="url(#s)"/>
+    <rect x="88" width="26" height="20" fill="#2496ed"/>
+    <rect width="114" height="20" fill="url(#s)"/>
   </g>
   <svg x="5" y="3" width="14" height="14" viewBox="0 0 24 24" fill="#fff" aria-hidden="true">
     <path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42L11 13.59V4a1 1 0 0 1 1-1zM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/>
@@ -18,7 +18,7 @@
   <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
     <text aria-hidden="true" x="520" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="580">downloads</text>
     <text x="520" y="140" transform="scale(.1)" fill="#fff" textLength="580">downloads</text>
-    <text aria-hidden="true" x="1065" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="250">2.9k</text>
-    <text x="1065" y="140" transform="scale(.1)" fill="#fff" textLength="250">2.9k</text>
+    <text aria-hidden="true" x="1010" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="140">3k</text>
+    <text x="1010" y="140" transform="scale(.1)" fill="#fff" textLength="140">3k</text>
   </g>
 </svg>
