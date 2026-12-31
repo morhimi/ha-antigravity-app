@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Launches the interactive Antigravity session for the Ingress Web UI
+#
+# Every browser tab attaches to one tmux session, so closing the tab or losing
+# the connection leaves the running agent alone, and reopening it reattaches.
 # ==============================================================================
 
 set -euo pipefail
@@ -11,4 +14,12 @@ export TERM="xterm-256color"
 export SSH_CONNECTION="127.0.0.1 0 127.0.0.1 22"
 export PATH="/data/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-exec /usr/local/bin/agy-welcome
+session="antigravity"
+
+if ! tmux has-session -t "=${session}" 2>/dev/null; then
+    # Sign in outside tmux: it wraps the long OAuth URL itself, which would leave
+    # the browser terminal with a link that is cut off at the first line.
+    /usr/local/bin/agy-welcome --ensure-signed-in
+fi
+
+exec tmux -u new-session -A -s "${session}" -c "${PWD}" /usr/local/bin/agy-welcome

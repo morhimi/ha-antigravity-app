@@ -20,6 +20,7 @@ from pathlib import Path
 
 AGY_BIN = os.environ.get("AGY_BIN", "/usr/local/bin/agy")
 API_PORT_FILE = Path(os.environ.get("AGY_API_PORT_FILE", "/data/.gemini/antigravity-cli/api-port"))
+OPTIONS_FILE = Path("/data/options.json")
 API_TIMEOUT_SECONDS = 6.0
 CLI_TIMEOUT_SECONDS = 10.0
 BAR_WIDTH = 16
@@ -80,13 +81,23 @@ def _read_api_port(port_file: Path = API_PORT_FILE) -> int | None:
     return port if 1 <= port <= 65535 else None
 
 
+def _read_api_token(options_file: Path = OPTIONS_FILE) -> str:
+    try:
+        options = json.loads(options_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    return str(options.get("api_token") or "").strip() if isinstance(options, dict) else ""
+
+
 def _fetch_from_local_api_with_error(
     port: int,
     timeout: float = API_TIMEOUT_SECONDS,
 ) -> tuple[dict | None, str]:
     url = f"http://127.0.0.1:{port}/api/usage"
+    token = _read_api_token()
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode(errors="replace")
             if resp.status != 200:
                 return None, raw

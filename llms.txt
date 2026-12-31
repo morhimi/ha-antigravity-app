@@ -1,6 +1,6 @@
 # Google Antigravity (Gemini AI) — Home Assistant App (`ha-antigravity-app`)
 
-> Always-on Home Assistant App (Add-on) running Google Antigravity CLI (`agy`) on Debian 13 (`trixie`, `amd64` + `aarch64`) with S6-overlay v3 supervision, Remote Control daemon (`agy-remote`), Ingress web terminal (`ttyd` on `:8099` with live account quota display), Home Assistant native MCP (`/api/mcp`), and a local async REST API bridge (`agy-api` on `:8120`).
+> Always-on Home Assistant App (Add-on) running Google Antigravity CLI (`agy`) on Debian 13 (`trixie`, `amd64` + `aarch64`) with S6-overlay v3 supervision, Remote Control daemon (`agy-remote`), Ingress web terminal (`ttyd` in a persistent `tmux` session behind an Ingress-only `nginx` gate on `:8099`, with live account quota display), Home Assistant native MCP (`/api/mcp`), and a local async REST API bridge (`agy-api` on `:8120`).
 
 ## Canonical Docs & Files
 
@@ -13,20 +13,21 @@
 
 ## Local REST API Quick Reference (`agy-api`)
 
-- **Internal HA Docker URL**: `http://68eea963-antigravity:8120` (`68eea963` is the repo URL hash prefix; host LAN port `8120/tcp` is disabled by default via `null` — unauthenticated, do not expose to untrusted networks).
+- **Internal HA Docker URL**: `http://68eea963-antigravity:8120` (`68eea963` is the repo URL hash prefix; host LAN port `8120/tcp` is disabled by default via `null` — do not expose to untrusted networks).
+- **Auth**: optional `api_token` requires `Authorization: Bearer <token>` on every route except `GET /health` (`401`).
 - **Defaults & Limits**: `default_model="gemini-helium-low"`, `default_timeout=120`s (set HA `rest_command` `timeout` to at least `api_timeout + 10`s), `default_ephemeral=true`, max concurrency `2`, max body `1 MiB` (`413`), HTTP read timeout `10s` (`408`).
 - **Endpoints**:
   - `GET /health` -> `200` `{status, service, default_model, default_timeout, default_ephemeral, authenticated, github_auth, agy_version}` (`github_auth`: `valid|invalid|unverified|unconfigured`)
   - `GET /api/usage` (`?refresh=true` bypasses 60s cache) -> `200` `{status, cached, fetched_at, summary, groups, buckets}`
   - `POST /api/generate` (alias: `POST /api/v1/vision`) -> `200` sync result or `202` async acceptance
-    - Body fields: `prompt` *(required)*, `files` (images, `.mp4`/audio, PDFs, Office/OpenDocument docs & spreadsheets on `agy >= 1.6.1`), `model`, `effort` (`none|low|medium|high|xhigh|max`), `timeout`, `json_schema`, `conversation_id`, `ephemeral`, `disable_slash_commands`, `async`, `event_type`, `request_id`, `metadata`.
+    - Body fields: `prompt` *(required)*, `files` (images, `.mp4`/audio, PDFs, Office/OpenDocument docs & spreadsheets on `agy >= 1.6.1`), `model`, `effort` (`none|low|medium|high|xhigh|max`), `timeout`, `json_schema`, `conversation_id`, `ephemeral`, `disable_slash_commands`, `read_only` (default `true` with `files`: no commands, writes, URLs, or MCP; other calls follow `permission_mode`), `async`, `event_type`, `request_id`, `metadata`.
   - `POST /api/conversations/compact` -> `200` `{status, dry_run, delete_backups, output}` (optional `dry_run`, `delete_backups`, `conversation_ids`)
   - `POST /api/cleanup-orphans` -> `200` `{status, orphaned_conversations, removed_rows, removed_annotations, removed_proto_entries}`
-- **Status Codes**: `200`, `202`, `400`, `404` (unknown route or `conversation_id`), `408`, `413`, `500`, `504`.
+- **Status Codes**: `200`, `202`, `400`, `401`, `404` (unknown route or `conversation_id`), `408`, `413`, `500`, `504`.
 
 ## Configuration Options (`antigravity/config.yaml`)
 
-`instance_name`, `permission_mode` (`turbo|auto|default|request_review`), `remote_control`, `auto_update_cli`, `workspace_dir`, `api_enabled`, `api_port`, `default_model`, `default_timeout`, `default_ephemeral`, `ha_mcp_enabled`, `ha_mcp_url`, `ha_mcp_token`, `ssh_private_key`, `gemini_api_key`, `github_token`, `log_level`.
+`instance_name`, `permission_mode` (`turbo|auto|default|request_review`), `remote_control`, `auto_update_cli`, `workspace_dir`, `api_enabled`, `api_port`, `api_token`, `default_model`, `default_timeout`, `default_ephemeral`, `ha_mcp_enabled`, `ha_mcp_url`, `ha_mcp_token`, `ssh_private_key`, `gemini_api_key`, `github_token`, `log_level`.
 
 ## Persistence & Container Paths
 

@@ -70,6 +70,11 @@ print_banner() {
     printf "\033[1;36m==================================================================\033[0m\n\n"
 }
 
+# `--ensure-signed-in` only runs the sign-in flow (used by agy-terminal before tmux)
+if [ "${1:-}" = "--ensure-signed-in" ] && is_signed_in; then
+    exit 0
+fi
+
 print_banner
 
 # Prefer `agy login --no-browser` (agy >= 1.6.0) so initial OAuth does not consume
@@ -95,5 +100,9 @@ while ! is_signed_in; do
     fi
     echo ""
 done
+
+if [ "${1:-}" = "--ensure-signed-in" ]; then
+    exit 0
+fi
 
 exec /bin/bash -l

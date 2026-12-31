@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.12.0
+
+**Check these before updating:**
+
+- `POST /api/generate` calls with `files` are now read-only by default: `agy` can look at the files but cannot run commands, write files, open URLs, or call MCP tools, whatever text an image contains. Pass `"read_only": false` for calls that must act on what they see.
+- REST API calls now follow `permission_mode`. They used to run with `--dangerously-skip-permissions` in every mode. Nothing changes under `turbo` (the default); in the other modes, actions that need approval are denied because nobody is there to approve them.
+- For synchronous calls, time spent waiting for a free slot now counts towards `timeout`.
+
+**Security**
+
+- Put the Ingress web terminal behind an `nginx` gate that accepts only Home Assistant's Ingress proxy. `ttyd` now listens on loopback, so other apps on the internal network can no longer open the root shell on port `8099`.
+- Added an optional `api_token`. When set, every REST API route except `GET /health` requires `Authorization: Bearer <token>`.
+
+**Fixed**
+
+- The web terminal now runs in a persistent `tmux` session, so closing the tab no longer ends a running agent and every tab shows the same session.
+- Timed-out REST API calls stop `agy` and everything it started, instead of leaving child processes behind.
+- A synchronous call is stopped when its client disconnects, including while it is still queued, so abandoned requests no longer use quota.
+- `"async": "false"` is no longer treated as true, and invalid `async` values return HTTP `400`.
+- The `tmux` status bar no longer starts `agy --version` every 15 seconds.
+
 ## 1.11.0
 
 - Applied Debian security upgrades (`apt-get upgrade -y`) during the Docker build to remediate base-image OS CVEs (`libc6`, `libc-bin`, `passwd`, `login.defs`, and future Debian security updates automatically).

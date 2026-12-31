@@ -277,9 +277,12 @@ set -g status-bg colour235
 set -g status-fg white
 set -g status-left "#[fg=cyan,bold] Antigravity CLI #[default]| "
 set -g status-left-length 30
-set -g status-right "#[fg=green]#(/usr/local/bin/agy --version 2>/dev/null)#[default] | %H:%M "
+set -g status-right "#[fg=green]#(cat /etc/antigravity/app-version 2>/dev/null)#[default] | %H:%M "
 EOF
 fi
+# Earlier versions ran `agy --version` for the status bar, which tmux repeats every
+# 15 seconds. Replace only that exact command, keeping the user's other settings.
+sed -i 's|#(/usr/local/bin/agy --version 2>/dev/null)|#(cat /etc/antigravity/app-version 2>/dev/null)|' /data/.tmux.conf
 ln -sfn /data/.tmux.conf /root/.tmux.conf
 
 # 10. Configure interactive shell environment

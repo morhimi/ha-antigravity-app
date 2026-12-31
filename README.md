@@ -28,7 +28,7 @@ Run **Google Antigravity CLI (`agy`)** and **Google Gemini / Claude models** 24/
 - **Native Home Assistant MCP Server Integration (`/api/mcp`)**:
   Automatically provisions `~/.gemini/config/mcp_config.json` to connect Antigravity to your Home Assistant Model Context Protocol server, giving Gemini live context over entities, automations, scripts, and device states.
 - **Home Assistant Ingress Web Terminal (`ttyd`)**:
-  One-click interactive terminal inside the Home Assistant sidebar (`Antigravity`) for initial Google Account OAuth sign-in and interactive `agy` CLI sessions.
+  One-click interactive terminal inside the Home Assistant sidebar (`Antigravity`), kept alive in `tmux` when you close the tab and reachable only through Ingress, for initial Google Account OAuth sign-in and interactive `agy` CLI sessions.
 - **Full Persistence Across Updates & Reboots (`/data`)**:
   Google OAuth tokens, conversation transcripts, skills, rules, plugins, SSH keys (`/data/.ssh/id_ed25519`), user tools (`/data/.local`), workspace files (`/data/workspace`), and in-place CLI self-updates persist across container restarts and App upgrades.
 - **Built-In Home Assistant Rule & Skills (Upgrade-Safe)**:
@@ -88,6 +88,7 @@ rest_command:
         | combine({"conversation_id": conversation_id} if conversation_id is defined else {})
         | combine({"ephemeral": (ephemeral | bool)} if ephemeral is defined else {})
         | combine({"disable_slash_commands": (disable_slash_commands | bool)} if disable_slash_commands is defined else {})
+        | combine({"read_only": (read_only | bool)} if read_only is defined else {})
         | combine({"async": (async | bool)} if async is defined else {})
         | combine({"event_type": event_type} if event_type is defined else {})
         | combine({"request_id": request_id} if request_id is defined else {})
@@ -108,7 +109,7 @@ data:
 response_variable: agy_res
 ```
 
-The clean model output is returned in `{{ agy_res['content']['response'] }}`. Port `8120` is internal to the Home Assistant Docker network by default (`http://68eea963-antigravity:8120`, where `68eea963` is the repository URL hash prefix; opt in under **Network** to expose it on your LAN — **do not expose `:8120` to untrusted networks**, as it has no authentication and runs `agy` with full permissions). Single-shot API calls default to `"ephemeral": true` so frequent automations clean up after themselves and do not clutter your interactive conversation history. You can also pass `"ephemeral": false` + `"conversation_id"` for multi-turn context, `"json_schema"` for deterministic structured JSON outputs (`agy_res['content']['structured']`), or `"async": true` + `"event_type"` for non-blocking `202 Accepted` event callbacks. See the full [App Documentation (`antigravity/DOCS.md`)](./antigravity/DOCS.md) for all configuration options and REST API schemas, or [llms.txt](./llms.txt) for a compact AI-agent reference.
+The clean model output is returned in `{{ agy_res['content']['response'] }}`. Port `8120` is internal to the Home Assistant Docker network by default (`http://68eea963-antigravity:8120`, where `68eea963` is the repository URL hash prefix; opt in under **Network** to expose it on your LAN — **do not expose `:8120` to untrusted networks**, and set `api_token` so callers need a bearer token). Single-shot API calls default to `"ephemeral": true` so frequent automations clean up after themselves and do not clutter your interactive conversation history. Calls with `files` are read-only by default, so text in a camera image cannot make the agent change anything (`"read_only": false` lifts this). You can also pass `"ephemeral": false` + `"conversation_id"` for multi-turn context, `"json_schema"` for deterministic structured JSON outputs (`agy_res['content']['structured']`), or `"async": true` + `"event_type"` for non-blocking `202 Accepted` event callbacks. See the full [App Documentation (`antigravity/DOCS.md`)](./antigravity/DOCS.md) for all configuration options and REST API schemas, or [llms.txt](./llms.txt) for a compact AI-agent reference.
 
 ### One-Click Camera / Doorbell Blueprint
 

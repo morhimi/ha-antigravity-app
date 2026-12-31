@@ -130,6 +130,15 @@ class TestAgyUsageSummary(unittest.TestCase):
         self.assertIn("(resets in <1m)", rendered)
         self.assertIn("(resetting soon)", rendered)
 
+    def test_read_api_token_from_app_options(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            options = Path(tmp) / "options.json"
+            self.assertEqual(usage_mod._read_api_token(options), "")
+            options.write_text('{"api_token": null}', encoding="utf-8")
+            self.assertEqual(usage_mod._read_api_token(options), "")
+            options.write_text('{"api_token": "s3cret"}', encoding="utf-8")
+            self.assertEqual(usage_mod._read_api_token(options), "s3cret")
+
     def test_fetch_prefers_local_api_and_falls_back_to_cli(self) -> None:
         api_hits: list[str] = []
 

@@ -140,6 +140,15 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             "    cid = args[args.index('--conversation') + 1] if '--conversation' in args else 'missing'\n"
             "    sys.stderr.write(f'conversation \"{cid}\" not found\\n')\n"
             "    sys.exit(1)\n"
+            "if 'SIMULATE_CHILD' in prompt:\n"
+            "    import subprocess\n"
+            "    child = subprocess.Popen(['sleep', '60'])\n"
+            "    (pathlib.Path(os.environ['AGY_WORKSPACE']) / 'child.pid').write_text(str(child.pid))\n"
+            "    child.wait()\n"
+            "if 'SIMULATE_SLOW' in prompt:\n"
+            "    with open(pathlib.Path(os.environ['AGY_WORKSPACE']) / 'slow_starts.txt', 'a') as fh:\n"
+            "        fh.write(prompt + '\\n')\n"
+            "    time.sleep(1.2)\n"
             "if 'SIMULATE_TIMEOUT' in prompt:\n"
             "    time.sleep(5)\n"
             "if 'SIMULATE_PRINT_TIMEOUT' in prompt:\n"
@@ -247,7 +256,13 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         await self.ha_server.wait_closed()
         self.temp_dir.cleanup()
 
-    async def _request(self, method: str, path: str, payload: dict | list | str | None = None) -> tuple[int, dict]:
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        payload: dict | list | str | None = None,
+        extra_headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict]:
         def _sync_req() -> tuple[int, dict]:
             if isinstance(payload, str):
                 data = payload.encode("utf-8")
@@ -258,6 +273,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             else:
                 data = None
                 headers = {}
+            headers.update(extra_headers or {})
             req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=headers, method=method)
             try:
                 with urllib.request.urlopen(req, timeout=5) as resp:
@@ -338,7 +354,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("gemini-helium-low", inner["args"])
         self.assertIn("--effort", inner["args"])
         self.assertIn("low", inner["args"])
-        self.assertIn("--dangerously-skip-permissions", inner["args"])
+        self.assertNotIn("--dangerously-skip-permissions", inner["args"])
         self.assertIn("--output-format", inner["args"])
         self.assertIn("json", inner["args"])
         self.assertIn("--print-timeout", inner["args"])
@@ -883,6 +899,130 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 200)
             active_count = int(body["response"])
             self.assertLessEqual(active_count, 2)
+
+    async def _generate_args(self, payload: dict) -> list[str]:
+        status, body = await self._request("POST", "/api/generate", payload)
+        self.assertEqual(status, 200, body)
+        return json.loads(body["response"])["args"]
+
+    async def _wait_for_file(self, path: Path) -> str:
+        for _ in range(100):
+            if path.exists() and path.read_text(encoding="utf-8"):
+                return path.read_text(encoding="utf-8")
+            await asyncio.sleep(0.05)
+        self.fail(f"{path} was never written")
+
+    async def _assert_process_gone(self, pid: int) -> None:
+        for _ in range(60):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            await asyncio.sleep(0.05)
+        self.fail(f"Process {pid} is still running")
+
+    async def test_file_calls_are_read_only_unless_lifted(self) -> None:
+        args = await self._generate_args({"prompt": "look", "files": ["/share/snap.jpg"]})
+        rules = json.loads(args[args.index("--settings") + 1])["permissions"]
+        self.assertEqual(rules["allow"], ["read_file(/share/snap.jpg)"])
+        for rule in ("command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "read_file(/proc)", "read_file(/ssl)"):
+            self.assertIn(rule, rules["deny"])
+        self.assertNotIn("--dangerously-skip-permissions", args)
+
+        lifted = await self._generate_args({"prompt": "look", "files": ["/share/snap.jpg"], "read_only": False})
+        self.assertIn("--dangerously-skip-permissions", lifted)
+        self.assertNotIn("--settings", lifted)
+
+        text_only = await self._generate_args({"prompt": "look", "read_only": True})
+        self.assertIn("--settings", text_only)
+
+        status, _ = await self._request("POST", "/api/generate", {"prompt": "look", "read_only": "maybe"})
+        self.assertEqual(status, 400)
+
+    async def test_text_calls_follow_permission_mode(self) -> None:
+        self.assertIn("--dangerously-skip-permissions", await self._generate_args({"prompt": "hi"}))
+        for mode in ("auto", "default", "request_review"):
+            self.srv_mod.PERMISSION_MODE = mode
+            args = await self._generate_args({"prompt": "hi"})
+            self.assertNotIn("--dangerously-skip-permissions", args, mode)
+            self.assertNotIn("--settings", args, mode)
+
+    async def test_api_token_protects_everything_but_health(self) -> None:
+        self.srv_mod.API_TOKEN = "s3cret"
+        self.assertEqual((await self._request("GET", "/health"))[0], 200)
+        for method, path in (
+            ("GET", "/api/usage"),
+            ("POST", "/api/generate"),
+            ("POST", "/api/v1/vision"),
+            ("POST", "/api/conversations/compact"),
+            ("POST", "/api/cleanup-orphans"),
+        ):
+            payload = {"prompt": "hi"} if method == "POST" else None
+            for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": "s3cret"}):
+                status, _ = await self._request(method, path, payload, headers)
+                self.assertEqual(status, 401, f"{path} {headers}")
+        status, _ = await self._request(
+            "POST", "/api/generate", {"prompt": "hi"}, {"Authorization": "Bearer s3cret"}
+        )
+        self.assertEqual(status, 200)
+
+    async def test_async_flag_is_parsed_strictly(self) -> None:
+        status, body = await self._request("POST", "/api/generate", {"prompt": "hi", "async": "false"})
+        self.assertEqual((status, body["status"]), (200, "success"))
+        status, _ = await self._request("POST", "/api/generate", {"prompt": "hi", "async": "true"})
+        self.assertEqual(status, 202)
+        await asyncio.wait_for(self.event_received.wait(), timeout=5)
+        status, _ = await self._request("POST", "/api/generate", {"prompt": "hi", "async": "maybe"})
+        self.assertEqual(status, 400)
+
+    async def test_timeout_stops_child_processes(self) -> None:
+        status, _ = await self._request("POST", "/api/generate", {"prompt": "SIMULATE_CHILD", "timeout": 1})
+        self.assertEqual(status, 504)
+        await self._assert_process_gone(int(await self._wait_for_file(self.temp_path / "child.pid")))
+
+    async def test_queue_wait_counts_towards_sync_timeout(self) -> None:
+        busy = [
+            asyncio.create_task(self._request("POST", "/api/generate", {"prompt": "SIMULATE_SLOW", "timeout": 5}))
+            for _ in range(2)
+        ]
+        await self._wait_for_file(self.temp_path / "slow_starts.txt")
+        await asyncio.sleep(0.1)
+        status, body = await self._request("POST", "/api/generate", {"prompt": "SIMULATE_SLOW late", "timeout": 1})
+        self.assertEqual(status, 504)
+        self.assertIn("No free inference slot", body["message"])
+        self.assertEqual([res[0] for res in await asyncio.gather(*busy)], [200, 200])
+        self.assertNotIn("late", (self.temp_path / "slow_starts.txt").read_text(encoding="utf-8"))
+        self.assertEqual((await self._request("POST", "/api/generate", {"prompt": "hi"}))[0], 200)
+
+    async def _post_and_hang_up(self, prompt: str, hang_up_when: Path | None) -> None:
+        body = json.dumps({"prompt": prompt, "timeout": 30}).encode()
+        _, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        writer.write(f"POST /api/generate HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        await writer.drain()
+        if hang_up_when is not None:
+            await self._wait_for_file(hang_up_when)
+        else:
+            await asyncio.sleep(0.2)
+        writer.close()
+        await writer.wait_closed()
+
+    async def test_client_disconnect_stops_running_and_queued_calls(self) -> None:
+        pid_file = self.temp_path / "child.pid"
+        await self._post_and_hang_up("SIMULATE_CHILD", pid_file)
+        await self._assert_process_gone(int(pid_file.read_text(encoding="utf-8")))
+
+        busy = [
+            asyncio.create_task(self._request("POST", "/api/generate", {"prompt": "SIMULATE_SLOW", "timeout": 5}))
+            for _ in range(2)
+        ]
+        await self._wait_for_file(self.temp_path / "slow_starts.txt")
+        await asyncio.sleep(0.1)
+        await self._post_and_hang_up("SIMULATE_SLOW abandoned", None)
+        await asyncio.gather(*busy)
+        # Both slots must be free again, and the abandoned prompt must never have started
+        results = await asyncio.gather(*(self._request("POST", "/api/generate", {"prompt": "hi"}) for _ in range(2)))
+        self.assertEqual([res[0] for res in results], [200, 200])
+        self.assertNotIn("abandoned", (self.temp_path / "slow_starts.txt").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
