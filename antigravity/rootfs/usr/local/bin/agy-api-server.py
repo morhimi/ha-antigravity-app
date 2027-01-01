@@ -8,7 +8,6 @@ import asyncio
 import hmac
 import json
 import logging
-import math
 import os
 import re
 import shutil
@@ -167,17 +166,29 @@ async def _run_agy(
         start_new_session=True,
     )
     output = asyncio.create_task(proc.communicate())
+    cancelled = False
     try:
         await asyncio.wait({output}, timeout=timeout)
     except asyncio.CancelledError:
-        partial = await _stop_process(proc, output)
+        cancelled = True
+    if output.done() and not cancelled:
+        stdout, stderr = output.result()
+        return proc.returncode or 0, stdout.decode(errors="replace").strip(), stderr.decode(errors="replace").strip()
+
+    # Stopping has to run to the end even if the client leaves meanwhile. Otherwise a
+    # process that ignores SIGTERM would live on after its inference slot is released.
+    stopping = asyncio.create_task(_stop_process(proc, output))
+    while not stopping.done():
+        try:
+            await asyncio.wait({stopping})
+        except asyncio.CancelledError:
+            cancelled = True
+    partial = stopping.result()
+    if cancelled:
         if on_cancel is not None:
             await asyncio.to_thread(on_cancel, partial)
-        raise
-    if not output.done():
-        raise AgyTimeoutError(timeout_message, await _stop_process(proc, output))
-    stdout, stderr = output.result()
-    return proc.returncode or 0, stdout.decode(errors="replace").strip(), stderr.decode(errors="replace").strip()
+        raise asyncio.CancelledError
+    raise AgyTimeoutError(timeout_message, partial)
 
 
 def _build_permission_args(read_only: bool, files: list[str]) -> list[str]:
@@ -740,7 +751,7 @@ async def run_agy_inference(
     With `queue_counts`, waiting for a free slot uses up `timeout`, because a
     synchronous caller is waiting too. Async jobs get their full time once started.
     """
-    start_time = time.time()
+    start_time = time.monotonic()
     effective_ephemeral = bool(ephemeral) and not bool(conversation_id)
 
     clean_files = [str(f).strip() for f in files if str(f).strip()]
@@ -755,10 +766,10 @@ async def run_agy_inference(
     else:
         full_prompt = prompt
 
-    def _build_cmd(run_timeout: int) -> list[str]:
+    def _build_cmd(run_timeout: float) -> list[str]:
         cmd = [AGY_BIN, "--model", model, "--effort", effort]
         cmd.extend(_build_permission_args(read_only, clean_files))
-        cmd.extend(["--output-format", "json", "--print-timeout", f"{run_timeout}s"])
+        cmd.extend(["--output-format", "json", "--print-timeout", f"{max(0.1, round(run_timeout, 1)):g}s"])
         if disable_slash_commands:
             cmd.append("--disable-slash-commands")
         if clean_files and MEDIA_DIR and os.path.isdir(MEDIA_DIR):
@@ -778,15 +789,18 @@ async def run_agy_inference(
         if partial_extra.get("conversation_id"):
             _cleanup_ephemeral_conversation_sync(partial_extra["conversation_id"])
 
+    no_slot_message = f"No free inference slot within {timeout} seconds"
     try:
         await asyncio.wait_for(SEMAPHORE.acquire(), timeout=timeout if queue_counts else None)
     except TimeoutError as err:
-        raise TimeoutError(f"No free inference slot within {timeout} seconds") from err
+        raise TimeoutError(no_slot_message) from err
     try:
-        waited = time.time() - start_time if queue_counts else 0.0
-        run_timeout = max(1, math.ceil(timeout - waited))
+        run_timeout = timeout - (time.monotonic() - start_time) if queue_counts else float(timeout)
+        if run_timeout <= 0:
+            raise TimeoutError(no_slot_message)
         returncode, raw_stdout, err_text = await _run_agy(
             _build_cmd(run_timeout),
+            # agy stops itself at --print-timeout; long runs get a grace period to do so cleanly
             run_timeout + 5 if run_timeout >= 10 else run_timeout,
             f"agy process timed out after {timeout} seconds",
             on_cancel=_cleanup_partial,
@@ -797,7 +811,7 @@ async def run_agy_inference(
     finally:
         SEMAPHORE.release()
 
-    elapsed = round(time.time() - start_time, 2)
+    elapsed = round(time.monotonic() - start_time, 2)
 
     if returncode != 0:
         await asyncio.to_thread(_cleanup_partial, raw_stdout)
@@ -972,22 +986,25 @@ async def _read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, di
     return method, raw_path, headers, body
 
 
+async def _wait_for_disconnect(reader: asyncio.StreamReader) -> None:
+    """Return once the client hangs up, ignoring anything it sends before that."""
+    try:
+        while await reader.read(4096):
+            pass
+    except OSError:
+        pass
+
+
 async def _run_while_connected(reader: asyncio.StreamReader, inference: asyncio.Task) -> dict | None:
     """Await `inference`, cancelling it if the client disconnects first (returns None)."""
-    watcher = asyncio.create_task(reader.read(1))
+    watcher = asyncio.create_task(_wait_for_disconnect(reader))
     try:
         await asyncio.wait({inference, watcher}, return_when=asyncio.FIRST_COMPLETED)
-        if not inference.done():
-            disconnected = watcher.exception() is not None or watcher.result() == b""
-            if disconnected:
-                inference.cancel()
-                await asyncio.wait({inference})
-                return None
-        return await inference
+        return inference.result() if inference.done() else None
     finally:
         watcher.cancel()
         inference.cancel()
-        await asyncio.gather(watcher, return_exceptions=True)
+        await asyncio.gather(watcher, inference, return_exceptions=True)
 
 
 class AgyApiServer:

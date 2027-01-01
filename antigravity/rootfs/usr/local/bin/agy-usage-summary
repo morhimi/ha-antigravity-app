@@ -95,7 +95,8 @@ def _fetch_from_local_api_with_error(
 ) -> tuple[dict | None, str]:
     url = f"http://127.0.0.1:{port}/api/usage"
     token = _read_api_token()
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
+    # As bytes, because http.client would encode a str as Latin-1 while the server reads UTF-8
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}".encode()} if token else {})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode(errors="replace")
@@ -112,7 +113,7 @@ def _fetch_from_local_api_with_error(
         if parsed_err and isinstance(parsed_err.get("message"), str):
             return None, parsed_err["message"]
         return None, raw_err
-    except (OSError, urllib.error.URLError, TimeoutError):
+    except (OSError, ValueError):  # ValueError: a token that is not a legal header value
         return None, ""
     parsed = _extract_json_dict(raw)
     if parsed and _extract_groups(parsed):

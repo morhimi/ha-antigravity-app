@@ -139,6 +139,38 @@ class TestAgyUsageSummary(unittest.TestCase):
             options.write_text('{"api_token": "s3cret"}', encoding="utf-8")
             self.assertEqual(usage_mod._read_api_token(options), "s3cret")
 
+    def test_api_token_is_sent_as_utf8_and_illegal_tokens_fall_back(self) -> None:
+        received: list[str] = []
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                # http.server decodes headers as Latin-1, so this restores the bytes on the wire
+                received.append(self.headers["Authorization"].encode("latin-1").decode())
+                body = json.dumps({"groups": SAMPLE_GROUPS}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        original = usage_mod._read_api_token
+        try:
+            for token in ("plain", "caf\u00e9", "\u5bc6\u7801"):
+                usage_mod._read_api_token = lambda token=token: token
+                payload, _ = usage_mod._fetch_from_local_api_with_error(server.server_port)
+                self.assertIsNotNone(payload, token)
+                self.assertEqual(received[-1], f"Bearer {token}")
+            usage_mod._read_api_token = lambda: "line\nbreak"
+            self.assertEqual(usage_mod._fetch_from_local_api_with_error(server.server_port), (None, ""))
+        finally:
+            usage_mod._read_api_token = original
+            server.shutdown()
+            server.server_close()
+
     def test_fetch_prefers_local_api_and_falls_back_to_cli(self) -> None:
         api_hits: list[str] = []
 

@@ -145,6 +145,11 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             "    child = subprocess.Popen(['sleep', '60'])\n"
             "    (pathlib.Path(os.environ['AGY_WORKSPACE']) / 'child.pid').write_text(str(child.pid))\n"
             "    child.wait()\n"
+            "if 'SIMULATE_STUBBORN' in prompt:\n"
+            "    import signal\n"
+            "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "    (pathlib.Path(os.environ['AGY_WORKSPACE']) / 'child.pid').write_text(str(os.getpid()))\n"
+            "    time.sleep(60)\n"
             "if 'SIMULATE_SLOW' in prompt:\n"
             "    with open(pathlib.Path(os.environ['AGY_WORKSPACE']) / 'slow_starts.txt', 'a') as fh:\n"
             "        fh.write(prompt + '\\n')\n"
@@ -994,15 +999,18 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("late", (self.temp_path / "slow_starts.txt").read_text(encoding="utf-8"))
         self.assertEqual((await self._request("POST", "/api/generate", {"prompt": "hi"}))[0], 200)
 
-    async def _post_and_hang_up(self, prompt: str, hang_up_when: Path | None) -> None:
-        body = json.dumps({"prompt": prompt, "timeout": 30}).encode()
+    async def _post_and_hang_up(
+        self, prompt: str, hang_up_when: Path | None, *, timeout: int = 30, trailing: bytes = b"", linger: float = 0
+    ) -> None:
+        body = json.dumps({"prompt": prompt, "timeout": timeout}).encode()
         _, writer = await asyncio.open_connection("127.0.0.1", self.port)
-        writer.write(f"POST /api/generate HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        writer.write(f"POST /api/generate HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body + trailing)
         await writer.drain()
         if hang_up_when is not None:
             await self._wait_for_file(hang_up_when)
         else:
             await asyncio.sleep(0.2)
+        await asyncio.sleep(linger)
         writer.close()
         await writer.wait_closed()
 
@@ -1023,6 +1031,38 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         results = await asyncio.gather(*(self._request("POST", "/api/generate", {"prompt": "hi"}) for _ in range(2)))
         self.assertEqual([res[0] for res in results], [200, 200])
         self.assertNotIn("abandoned", (self.temp_path / "slow_starts.txt").read_text(encoding="utf-8"))
+
+    async def test_disconnect_during_timeout_cleanup_still_kills_the_process(self) -> None:
+        self.srv_mod.TERMINATE_GRACE = 1.0
+        pid_file = self.temp_path / "child.pid"
+        # Times out after 1s, ignores SIGTERM, and the client leaves during the grace period
+        await self._post_and_hang_up("SIMULATE_STUBBORN", pid_file, timeout=1, linger=1.3)
+        await self._assert_process_gone(int(pid_file.read_text(encoding="utf-8")))
+
+    async def test_disconnect_is_noticed_after_trailing_data(self) -> None:
+        pid_file = self.temp_path / "child.pid"
+        await self._post_and_hang_up("SIMULATE_CHILD", pid_file, trailing=b"\r\nGET /health HTTP/1.1\r\n")
+        await self._assert_process_gone(int(pid_file.read_text(encoding="utf-8")))
+
+    async def test_queue_wait_is_deducted_exactly(self) -> None:
+        seen: list[tuple[list[str], float]] = []
+
+        async def _fake_run(cmd: list[str], timeout: float, *_args: object, **_kwargs: object) -> tuple[int, str, str]:
+            seen.append((cmd, timeout))
+            return 0, '{"response": "ok"}', ""
+
+        self.srv_mod._run_agy = _fake_run
+        for _ in range(2):
+            await self.srv_mod.SEMAPHORE.acquire()
+        queued = asyncio.create_task(self._request("POST", "/api/generate", {"prompt": "hi", "timeout": 1}))
+        await asyncio.sleep(0.6)
+        self.srv_mod.SEMAPHORE.release()
+        self.assertEqual((await queued)[0], 200)
+        self.srv_mod.SEMAPHORE.release()
+        cmd, limit = seen[0]
+        self.assertGreater(limit, 0)
+        self.assertLess(limit, 0.6)
+        self.assertRegex(cmd[cmd.index("--print-timeout") + 1], r"^0\.[1-6]s$")
 
 
 if __name__ == "__main__":
