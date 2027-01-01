@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -35,7 +37,60 @@ def _run_terminal(session_exists: bool) -> list[str]:
         return log.read_text(encoding="utf-8").splitlines()
 
 
+def _find_sign_in_url(lines: list[str]) -> str | None:
+    """Run terminal.js's link detection on the given screen lines."""
+    code = "const m = require(process.argv[1]); console.log(JSON.stringify(m.findSignInUrl(JSON.parse(process.argv[2]))))"
+    result = subprocess.run(
+        ["node", "-e", code, str(ROOTFS / "etc/antigravity/terminal.js"), json.dumps(lines)],
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(result.stdout)
+
+
+def _sign_in_url(state: str = "s" * 43, redirect: str = "https%3A%2F%2Fantigravity.google%2Foauth-callback") -> str:
+    return (
+        "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1-abc.apps.googleusercontent.com"
+        f"&code_challenge={'c' * 43}&code_challenge_method=S256&prompt=consent&redirect_uri={redirect}"
+        f"&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state={state}"
+    )
+
+
 class TestWebTerminal(unittest.TestCase):
+    def test_gate_adds_the_sign_in_bar_to_the_page(self) -> None:
+        conf = (ROOTFS / "etc" / "antigravity" / "nginx.conf").read_text(encoding="utf-8")
+        self.assertIn('proxy_set_header Accept-Encoding "";', conf)
+        self.assertIn('<script src="terminal.js"></script></body>', conf)
+        self.assertIn("alias /etc/antigravity/terminal.js;", conf)
+        self.assertIn('name="viewport"', conf)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_sign_in_link_is_rejoined_at_any_width(self) -> None:
+        url = _sign_in_url()
+        rule = "─" * 30
+        for width in (40, 43, 80, 102, 124, 500):
+            pieces = [url[i:i + width] for i in range(0, len(url), width)]
+            with self.subTest(screen="agy", width=width):
+                lines = ["Open the URL below in your browser:", rule, *pieces, rule, "", "paste it below:"]
+                self.assertEqual(_find_sign_in_url(lines), url)
+            with self.subTest(screen="first run", width=width):
+                first = ["  " + url[:width - 2], *[url[i:i + width] for i in range(width - 2, len(url), width)]]
+                self.assertEqual(_find_sign_in_url([*first, "", "Paste the authorization code:"]), url)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_sign_in_bar_ignores_incomplete_and_foreign_links(self) -> None:
+        newest = _sign_in_url(state="n" * 43)
+        self.assertEqual(_find_sign_in_url([_sign_in_url(), "", "token exchange failed", newest, ""]), newest)
+        for lines in (
+            [],
+            ["root@antigravity:/homeassistant# "],
+            [_sign_in_url()[:200], ""],
+            [_sign_in_url(redirect="https%3A%2F%2Fevil.example%2Foauth-callback")],
+            [_sign_in_url(redirect="https%3A%2F%2Fantigravity.google.evil.example%2F")],
+            [_sign_in_url().replace("accounts.google.com/", "accounts.google.com.evil.example/")],
+        ):
+            with self.subTest(lines):
+                self.assertIsNone(_find_sign_in_url(lines))
+
     def test_gate_admits_only_ingress_and_loopback(self) -> None:
         conf = (ROOTFS / "etc" / "antigravity" / "nginx.conf").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"^\s+(allow|deny) ([^;]+);", conf, re.MULTILINE), [

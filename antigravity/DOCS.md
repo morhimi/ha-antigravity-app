@@ -9,8 +9,8 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 1. Install and **Start** the **Google Antigravity (Gemini AI)** app.
 2. Click **Open Web UI** (or select **Antigravity** from your Home Assistant sidebar).
 3. On first launch, the Ingress web terminal prompts for one-time Google Account authentication:
-   - Click the displayed Google authentication URL.
-   - Sign in with your Google Account and paste the authorization code back into the terminal.
+   - Click **Open Google sign-in** in the bar at the bottom of the terminal and sign in with your Google Account.
+   - Paste the authorization code into the box next to it and click **Send**. Pasting it into the terminal works too.
 4. Once authenticated:
    - Your credentials are saved permanently in `/data/.gemini`.
    - Opening **Antigravity** from the sidebar displays your current Remote Control status and live account quota usage (5-hour and weekly remaining limits with reset countdowns).
@@ -20,6 +20,7 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 ### Using the Web Terminal
 
 - The terminal is one persistent `tmux` session shared by every browser tab. Closing the tab leaves a running agent alone, and reopening it brings you back to the same screen. Type `exit` to end the session; restarting the app ends it too.
+- Whenever a Google sign-in link is on screen, including in `agy`'s own sign-in screen, the same bar appears with the complete link and a box for the code.
 - To select text for copying, hold **Shift** (**Option** on a Mac) while dragging. `tmux` mouse mode is on so the wheel can scroll; set `set -g mouse off` in `/data/.tmux.conf` if you prefer plain selection.
 - The terminal accepts connections only from Home Assistant Ingress. Ingress itself admits any signed-in Home Assistant user, not only administrators, so treat every account on your instance as trusted with a root shell in this app.
 
