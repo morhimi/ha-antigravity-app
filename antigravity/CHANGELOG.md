@@ -15,6 +15,7 @@
 
 **Fixed**
 
+- `agy` opens normally again with `permission_mode` set to `default` or `request_review`. The app wrote an `agentMode` value that `agy` rejects, so it stopped at a "Settings Error" screen. Existing settings are repaired on the next start.
 - The web terminal now runs in a persistent `tmux` session, so closing the tab no longer ends a running agent and every tab shows the same session.
 - Timed-out REST API calls stop `agy` and everything it started, instead of leaving child processes behind.
 - A synchronous call is stopped when its client disconnects, including while it is still queued, so abandoned requests no longer use quota.

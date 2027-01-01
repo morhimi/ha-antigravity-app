@@ -343,7 +343,7 @@ jobs:
             '.userSettings.permissionPreset == "AGENT_PERMISSION_PRESET_REQUEST_REVIEW"' \
             /data/.gemini/config/config.json
           docker exec antigravity-smoke jq -e \
-            '.permissionPreset == "Request Review" and .agentMode == "default"' \
+            '.permissionPreset == "Request Review" and (has("agentMode") | not)' \
             /data/.gemini/antigravity-cli/settings.json
 
           docker exec antigravity-smoke /usr/local/bin/agy-apply-mode default /homeassistant
@@ -351,7 +351,7 @@ jobs:
             '.userSettings.permissionPreset == "AGENT_PERMISSION_PRESET_DEFAULT"' \
             /data/.gemini/config/config.json
           docker exec antigravity-smoke jq -e \
-            '.permissionPreset == "Default" and .agentMode == "default"' \
+            '.permissionPreset == "Default" and (has("agentMode") | not)' \
             /data/.gemini/antigravity-cli/settings.json
 
           # Restore turbo mode

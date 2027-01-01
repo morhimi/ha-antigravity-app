@@ -23,6 +23,8 @@ mkdir -p /data/.gemini/config /data/.gemini/antigravity-cli
 printf '%s' "${mode}" > /data/.gemini/antigravity-cli/permission-mode
 printf '%s' "${workspace_dir}" > /data/.gemini/antigravity-cli/workspace-dir
 
+# agy accepts only accept-edits, auto and plan as agentMode, and refuses to open its
+# interactive UI on anything else. An empty cli_mode removes the key (ask as usual).
 case "${mode}" in
     turbo)
         cfg_preset="AGENT_PERMISSION_PRESET_TURBO"
@@ -51,7 +53,7 @@ case "${mode}" in
         cfg_browser="BROWSER_JS_EXECUTION_POLICY_ALWAYS_ASK"
         cfg_nonws="AGENT_SETTING_POLICY_ASK"
         cfg_sandbox=false
-        cli_mode="default"
+        cli_mode=""
         cli_preset="Request Review"
         ;;
     default|*)
@@ -61,7 +63,7 @@ case "${mode}" in
         cfg_browser="BROWSER_JS_EXECUTION_POLICY_MODEL_DECIDES"
         cfg_nonws="AGENT_SETTING_POLICY_ASK"
         cfg_sandbox=true
-        cli_mode="default"
+        cli_mode=""
         cli_preset="Default"
         ;;
 esac
@@ -109,7 +111,7 @@ if jq \
     --arg agent_mode "${cli_mode}" \
     --arg preset "${cli_preset}" \
     --arg ws "${workspace_dir}" \
-    '.agentMode = $agent_mode
+    '(if $agent_mode == "" then del(.agentMode) else .agentMode = $agent_mode end)
      | .permissionPreset = $preset
      | .trustedWorkspaces = (((.trustedWorkspaces // []) + [
          $ws,
