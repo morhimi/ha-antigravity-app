@@ -162,6 +162,13 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             "    time.sleep(1.2)\n"
             "if 'SIMULATE_TIMEOUT' in prompt:\n"
             "    time.sleep(5)\n"
+            "if 'SIMULATE_BACKGROUND_TIMEOUT' in prompt:\n"
+            "    sys.stderr.write(\n"
+            "        'root agent idle; waiting up to 15s for 1 background task(s)\\n'\n"
+            "        '[agy] print timeout after 15s with 1 background task(s) still running; terminating them\\n'\n"
+            "        'AGY_ERROR: {\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}\\n'\n"
+            "    )\n"
+            "    sys.exit(3)\n"
             "if 'SIMULATE_PRINT_TIMEOUT' in prompt:\n"
             "    import uuid\n"
             "    cid = str(uuid.uuid4())\n"
@@ -1047,6 +1054,14 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.event_received.wait(), timeout=5)
         status, _ = await self._request("POST", "/api/generate", {"prompt": "hi", "async": "maybe"})
         self.assertEqual(status, 400)
+
+    async def test_agy_stopping_itself_at_its_time_limit_returns_504(self) -> None:
+        # Output recorded from agy 1.6.7, which exits with code 3 when a command outlives the limit
+        status, body = await self._request(
+            "POST", "/api/generate", {"prompt": "SIMULATE_BACKGROUND_TIMEOUT", "timeout": 15}
+        )
+        self.assertEqual(status, 504, body)
+        self.assertEqual(body["message"], "agy process timed out after 15 seconds")
 
     async def test_timeout_stops_child_processes(self) -> None:
         status, _ = await self._request("POST", "/api/generate", {"prompt": "SIMULATE_CHILD", "timeout": 1})
