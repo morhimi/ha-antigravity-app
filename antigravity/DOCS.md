@@ -91,7 +91,7 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 - **`GET /api/usage` (`200 OK`)**:
   `{"status": "ok", "cached": false, "fetched_at": 1796000000, "summary": "...", "groups": [...], "buckets": {"gemini-5h": {"group": "...", "name": "...", "window": "5h", "remaining_fraction": 0.73, "remaining_percent": 73.0, "reset_time": "...", "description": "..."}}}`
 - **`POST /api/generate` sync (`200 OK`)**:
-  `{"status": "success", "response": "...", "model": "...", "duration_seconds": 3.42, "ephemeral": true, "structured": {...}, "conversation_id": "...", "usage": {...}}` *(optional keys included when applicable)*
+  `{"status": "success", "response": "...", "model": "...", "duration_seconds": 3.42, "ephemeral": true, "structured": {...}, "conversation_id": "...", "denied": "...", "usage": {...}}` *(optional keys included when applicable)*
 - **`POST /api/generate` async (`202 Accepted`)**:
   `{"status": "accepted", "async": true, "event_type": "agy_generate_complete", "request_id": "...", "model": "...", "ephemeral": true}`
   - **Async HA event payload (`event_type`)**: On success, merges the sync result dict with `"request_id"` (and `"metadata"` if provided). On failure, emits `{"status": "error", "request_id": "...", "model": "...", "message": "...", "metadata": {...}}`.
@@ -108,6 +108,7 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 | `202 Accepted` | Async inference queued; completion will fire `event_type` in Home Assistant. |
 | `400 Bad Request` | Malformed JSON, non-object payload, missing `prompt`, or invalid field (`model`, `effort`, `conversation_id`, `timeout`, `json_schema`, `ephemeral`, `disable_slash_commands`, `read_only`, `async`, `event_type`, `metadata`, `conversation_ids`). |
 | `401 Unauthorized` | `api_token` is set and the `Authorization: Bearer` header is missing or wrong. |
+| `403 Forbidden` | `agy` needed a permission that `permission_mode` or `read_only` does not grant, and produced no answer without it. `message` names the permission. |
 | `404 Not Found` | Unknown route path or unknown `conversation_id`. |
 | `408 Request Timeout` | Client timed out sending headers or request body (>10s). |
 | `413 Payload Too Large` | Request body exceeded `1 MiB` (`1048576` bytes). |
@@ -149,7 +150,7 @@ The clean model response is returned in `response_variable['content']['response'
 
 ### Advanced REST API Features
 
-- **Permissions (`read_only`, `permission_mode`)**: Calls with `files` are read-only by default, because an image or document can contain text aimed at the agent. `agy` can then read files but cannot run commands, write files, open URLs, or call MCP tools, and is denied `secrets.yaml`, `.storage`, the app's own options and MCP token, Google and GitHub logins, SSH keys, `/ssl`, and `/backup`. Pass `"read_only": false` to let such a call act, or `"read_only": true` to restrict a text-only call. All other calls follow `permission_mode`: `turbo` allows everything, while in the other modes anything that would need approval is denied and noted in the app log (the call still returns `200`).
+- **Permissions (`read_only`, `permission_mode`)**: Calls with `files` are read-only by default, because an image or document can contain text aimed at the agent. `agy` can then read files but cannot run commands, write files, open URLs, or call MCP tools, and is denied `secrets.yaml`, `.storage`, the app's own options and MCP token, Google and GitHub logins, SSH keys, `/ssl`, and `/backup`. Pass `"read_only": false` to let such a call act, or `"read_only": true` to restrict a text-only call. All other calls follow `permission_mode`: `turbo` allows everything, while in the other modes anything that would need approval is denied. If `agy` cannot answer without it, the call returns `403` and names the missing permission; if it can, the call returns `200` with the reason in `denied`.
 - **API Token (`api_token`)**: Set `api_token` in the app configuration to require it on every route except `GET /health` (`401` otherwise). Add the header to `rest_command`, and to any `rest:` sensor that polls `/api/usage`:
 
 ```yaml

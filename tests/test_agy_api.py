@@ -145,6 +145,12 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             "    child = subprocess.Popen(['sleep', '60'])\n"
             "    (pathlib.Path(os.environ['AGY_WORKSPACE']) / 'child.pid').write_text(str(child.pid))\n"
             "    child.wait()\n"
+            "if 'SIMULATE_DENIED' in prompt:\n"
+            "    partial = 'PARTIAL' in prompt\n"
+            "    sys.stderr.write(('' if partial else 'agy: no output produced \u2014 ') + 'a tool required the \"command\" '\n"
+            "        'permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule\\n')\n"
+            "    print(json.dumps({'response': 'partial answer' if partial else ''}))\n"
+            "    sys.exit(0)\n"
             "if 'SIMULATE_STUBBORN' in prompt:\n"
             "    import signal\n"
             "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
@@ -958,6 +964,61 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
             args = await self._generate_args({"prompt": "hi"})
             self.assertNotIn("--dangerously-skip-permissions", args, mode)
             self.assertNotIn("--settings", args, mode)
+
+    async def test_denied_call_says_which_permission_was_missing(self) -> None:
+        self.srv_mod.PERMISSION_MODE = "default"
+        status, body = await self._request("POST", "/api/generate", {"prompt": "SIMULATE_DENIED"})
+        self.assertEqual((status, body["status"]), (403, "error"))
+        self.assertEqual(
+            body["message"],
+            "agy needed the command permission, but permission_mode 'default' does not grant it to API calls",
+        )
+
+        status, body = await self._request("POST", "/api/generate", {"prompt": "SIMULATE_DENIED", "read_only": True})
+        self.assertEqual(status, 403)
+        self.assertIn("this call is read-only", body["message"])
+
+        status, body = await self._request("POST", "/api/generate", {"prompt": "SIMULATE_DENIED PARTIAL"})
+        self.assertEqual((status, body["response"]), (200, "partial answer"))
+        self.assertIn("the command permission", body["denied"])
+
+        await self._request("POST", "/api/generate", {"prompt": "SIMULATE_DENIED", "event_type": "denied_done"})
+        await asyncio.wait_for(self.event_received.wait(), timeout=5)
+        event = self.received_events[-1][2]
+        self.assertEqual(event["status"], "error")
+        self.assertIn("the command permission", event["message"])
+
+    async def test_denied_call_without_response_field_returns_403(self) -> None:
+        denied = 'a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied'
+        for envelope in ({"response": None, "status": "SUCCESS"}, {"status": "SUCCESS", "conversation_id": "c-1"}):
+            async def _fake_run(
+                *_args: object, envelope: dict = envelope, **_kwargs: object
+            ) -> tuple[int, str, str]:
+                return 0, json.dumps(envelope), denied
+
+            self.srv_mod._run_agy = _fake_run
+            status, body = await self._request("POST", "/api/generate", {"prompt": "hi"})
+            self.assertEqual(status, 403, body)
+
+        parse = self.srv_mod._parse_cli_json_output
+        self.assertEqual(parse('{"structured_output": {"a": 1}}'), ("", {}, {"structured": {"a": 1}}))
+        self.assertEqual(parse('{"person": true}')[0], '{"person": true}')
+
+    async def test_denial_wording_variants(self) -> None:
+        for err, expected in (
+            ('tools required the "command" and "write_file" permissions that', "the command and write_file permissions"),
+            (
+                (
+                    'a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.\n'
+                    'a tool required the "mcp" permission that headless mode cannot prompt for, so it was auto-denied.\n'
+                    'a tool required the "command" permission that'
+                ),
+                "the command and mcp permissions",
+            ),
+            ("the browser tool(s) required approval that headless mode cannot prompt for, so", "a permission"),
+        ):
+            self.assertIn(f"agy needed {expected}, but", self.srv_mod._explain_denial(f"{err} they were auto-denied", False))
+        self.assertIsNone(self.srv_mod._explain_denial("warning: telemetry disabled", False))
 
     async def test_api_token_protects_everything_but_health(self) -> None:
         self.srv_mod.API_TOKEN = "s3cret"

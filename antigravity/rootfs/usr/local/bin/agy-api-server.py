@@ -73,6 +73,7 @@ EVENT_TYPE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+AGY_RESULT_KEYS = frozenset({"response", "status", "conversation_id", "structured_output"})
 VALID_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 SUMMARY_TABLES = ("conversation_summaries", "conversations_fts", "conversation_parents")
 PROTO_SUMMARY_FILES = ("jetbox_summaries_proto.pb", "agyhub_summaries_proto.pb")
@@ -218,6 +219,18 @@ def _build_permission_args(read_only: bool, files: list[str]) -> list[str]:
     return []
 
 
+def _explain_denial(err_text: str, read_only: bool) -> str | None:
+    """Describe the tools headless agy refused to run, or return None if it refused none."""
+    if "auto-denied" not in err_text:
+        return None
+    # One line can name several tools, and there can be several lines
+    listed = re.findall(r'required the ((?:"[^"]+"[, and]*)+) permission', err_text)
+    names = list(dict.fromkeys(name for part in listed for name in re.findall(r'"([^"]+)"', part)))
+    needed = f"the {' and '.join(names)} permission{'s' if len(names) > 1 else ''}" if names else "a permission"
+    reason = "this call is read-only" if read_only else f"permission_mode '{PERMISSION_MODE}' does not grant it to API calls"
+    return f"agy needed {needed}, but {reason}"
+
+
 def _is_authorized(headers: dict[str, str]) -> bool:
     if not API_TOKEN:
         return True
@@ -318,7 +331,11 @@ def _parse_cli_json_output(raw_stdout: str, expect_structured: bool = False) -> 
         try:
             parsed = json.loads(candidate)
             if isinstance(parsed, dict):
-                response_text = str(parsed.get("response", raw_stdout)).strip()
+                response = parsed.get("response")
+                if response is None:
+                    # An agy result without an answer; any other JSON is passed through as is
+                    response = "" if AGY_RESULT_KEYS & parsed.keys() else raw_stdout
+                response_text = str(response).strip()
                 usage = parsed.get("usage")
                 usage_data = usage if isinstance(usage, dict) else {}
                 extra: dict = {}
@@ -834,8 +851,9 @@ async def run_agy_inference(
             raise HttpClientError("404 Not Found", f"Conversation '{conversation_id}' not found")
         raise RuntimeError(f"agy exited with code {returncode}: {err_text or raw_stdout}")
 
-    # agy still exits 0 when it had to deny a tool, so leave a trace in the app log
-    if "auto-denied" in err_text:
+    # agy still exits 0 when it had to deny a tool
+    denial = _explain_denial(err_text, read_only)
+    if denial:
         logger.warning("agy denied tools that needed approval (read_only=%s): %s", read_only, err_text[:500])
 
     response_text, usage_data, extra = _parse_cli_json_output(raw_stdout, expect_structured=bool(json_schema))
@@ -845,6 +863,9 @@ async def run_agy_inference(
         if created_cid:
             await asyncio.to_thread(_cleanup_ephemeral_conversation_sync, created_cid)
 
+    if denial and not response_text and extra.get("structured") is None:
+        raise HttpClientError("403 Forbidden", denial)
+
     result: dict = {
         "status": "success",
         "response": response_text,
@@ -852,6 +873,8 @@ async def run_agy_inference(
         "duration_seconds": elapsed,
     }
     result.update(extra)
+    if denial:
+        result["denied"] = denial
     if effective_ephemeral:
         result["ephemeral"] = True
     if usage_data:

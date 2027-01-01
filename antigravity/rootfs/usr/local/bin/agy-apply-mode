@@ -34,7 +34,6 @@ case "${mode}" in
         cfg_nonws="AGENT_SETTING_POLICY_ALLOW"
         cfg_sandbox=false
         cli_mode="auto"
-        cli_preset="Turbo"
         ;;
     auto)
         cfg_preset="AGENT_PERMISSION_PRESET_AUTO"
@@ -44,7 +43,6 @@ case "${mode}" in
         cfg_nonws="AGENT_SETTING_POLICY_ASK"
         cfg_sandbox=true
         cli_mode="auto"
-        cli_preset="Auto"
         ;;
     request_review)
         cfg_preset="AGENT_PERMISSION_PRESET_REQUEST_REVIEW"
@@ -54,7 +52,6 @@ case "${mode}" in
         cfg_nonws="AGENT_SETTING_POLICY_ASK"
         cfg_sandbox=false
         cli_mode=""
-        cli_preset="Request Review"
         ;;
     default|*)
         cfg_preset="AGENT_PERMISSION_PRESET_DEFAULT"
@@ -64,7 +61,6 @@ case "${mode}" in
         cfg_nonws="AGENT_SETTING_POLICY_ASK"
         cfg_sandbox=true
         cli_mode=""
-        cli_preset="Default"
         ;;
 esac
 
@@ -100,7 +96,8 @@ else
     rm -f "${tmp_cfg}"
 fi
 
-# 2. Update /data/.gemini/antigravity-cli/settings.json (used by interactive CLI)
+# 2. Update /data/.gemini/antigravity-cli/settings.json (used by the CLI, which has no
+#    permissionPreset setting; earlier releases wrote one)
 settings_file="/data/.gemini/antigravity-cli/settings.json"
 if [ ! -f "${settings_file}" ]; then
     echo '{}' > "${settings_file}"
@@ -109,10 +106,9 @@ fi
 tmp_settings="$(mktemp)"
 if jq \
     --arg agent_mode "${cli_mode}" \
-    --arg preset "${cli_preset}" \
     --arg ws "${workspace_dir}" \
     '(if $agent_mode == "" then del(.agentMode) else .agentMode = $agent_mode end)
-     | .permissionPreset = $preset
+     | del(.permissionPreset)
      | .trustedWorkspaces = (((.trustedWorkspaces // []) + [
          $ws,
          "/homeassistant",
