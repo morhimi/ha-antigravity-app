@@ -73,6 +73,7 @@ EVENT_TYPE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+AGY_RESULT_KEYS = frozenset({"response", "status", "conversation_id", "structured_output"})
 VALID_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 SUMMARY_TABLES = ("conversation_summaries", "conversations_fts", "conversation_parents")
 PROTO_SUMMARY_FILES = ("jetbox_summaries_proto.pb", "agyhub_summaries_proto.pb")
@@ -222,8 +223,9 @@ def _explain_denial(err_text: str, read_only: bool) -> str | None:
     """Describe the tools headless agy refused to run, or return None if it refused none."""
     if "auto-denied" not in err_text:
         return None
-    match = re.search(r'required the ((?:"[^"]+"[, and]*)+) permission', err_text)
-    names = re.findall(r'"([^"]+)"', match.group(1)) if match else []
+    # One line can name several tools, and there can be several lines
+    listed = re.findall(r'required the ((?:"[^"]+"[, and]*)+) permission', err_text)
+    names = list(dict.fromkeys(name for part in listed for name in re.findall(r'"([^"]+)"', part)))
     needed = f"the {' and '.join(names)} permission{'s' if len(names) > 1 else ''}" if names else "a permission"
     reason = "this call is read-only" if read_only else f"permission_mode '{PERMISSION_MODE}' does not grant it to API calls"
     return f"agy needed {needed}, but {reason}"
@@ -329,7 +331,11 @@ def _parse_cli_json_output(raw_stdout: str, expect_structured: bool = False) -> 
         try:
             parsed = json.loads(candidate)
             if isinstance(parsed, dict):
-                response_text = str(parsed.get("response", raw_stdout)).strip()
+                response = parsed.get("response")
+                if response is None:
+                    # An agy result without an answer; any other JSON is passed through as is
+                    response = "" if AGY_RESULT_KEYS & parsed.keys() else raw_stdout
+                response_text = str(response).strip()
                 usage = parsed.get("usage")
                 usage_data = usage if isinstance(usage, dict) else {}
                 extra: dict = {}

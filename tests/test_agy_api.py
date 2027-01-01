@@ -988,9 +988,33 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event["status"], "error")
         self.assertIn("the command permission", event["message"])
 
+    async def test_denied_call_without_response_field_returns_403(self) -> None:
+        denied = 'a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied'
+        for envelope in ({"response": None, "status": "SUCCESS"}, {"status": "SUCCESS", "conversation_id": "c-1"}):
+            async def _fake_run(
+                *_args: object, envelope: dict = envelope, **_kwargs: object
+            ) -> tuple[int, str, str]:
+                return 0, json.dumps(envelope), denied
+
+            self.srv_mod._run_agy = _fake_run
+            status, body = await self._request("POST", "/api/generate", {"prompt": "hi"})
+            self.assertEqual(status, 403, body)
+
+        parse = self.srv_mod._parse_cli_json_output
+        self.assertEqual(parse('{"structured_output": {"a": 1}}'), ("", {}, {"structured": {"a": 1}}))
+        self.assertEqual(parse('{"person": true}')[0], '{"person": true}')
+
     async def test_denial_wording_variants(self) -> None:
         for err, expected in (
             ('tools required the "command" and "write_file" permissions that', "the command and write_file permissions"),
+            (
+                (
+                    'a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.\n'
+                    'a tool required the "mcp" permission that headless mode cannot prompt for, so it was auto-denied.\n'
+                    'a tool required the "command" permission that'
+                ),
+                "the command and mcp permissions",
+            ),
             ("the browser tool(s) required approval that headless mode cannot prompt for, so", "a permission"),
         ):
             self.assertIn(f"agy needed {expected}, but", self.srv_mod._explain_denial(f"{err} they were auto-denied", False))
