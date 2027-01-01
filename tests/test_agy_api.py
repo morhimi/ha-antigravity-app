@@ -1088,9 +1088,15 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
                 status, _ = await self._request("POST", "/api/generate", {"prompt": "hi", "conversation_id": cid})
                 self.assertEqual(status, 404)
 
-        stderr = "print timeout after 15s"
-        status, _ = await self._request("POST", "/api/generate", {"prompt": "hi", "conversation_id": "e"})
-        self.assertEqual(status, 504)
+        # A real timeout still counts, whatever the ID looks like
+        for cid, stderr in (
+            ("deadline_exceeded", '{"status":"DEADLINE_EXCEEDED"}'),
+            ("print_timeout", "resuming conversation print_timeout\nprint timeout after 15s"),
+            ("e", "print timeout after 15s"),
+        ):
+            with self.subTest(cid):
+                status, _ = await self._request("POST", "/api/generate", {"prompt": "hi", "conversation_id": cid})
+                self.assertEqual(status, 504)
 
     async def test_timeout_stops_child_processes(self) -> None:
         status, _ = await self._request("POST", "/api/generate", {"prompt": "SIMULATE_CHILD", "timeout": 1})

@@ -842,10 +842,12 @@ async def run_agy_inference(
     if returncode != 0:
         await asyncio.to_thread(_cleanup_partial, raw_stdout)
         combined_err = f"{err_text}\n{raw_stdout}".lower()
-        diagnostics = combined_err
-        if conversation_id:
-            # The caller chose this text, so it must not be mistaken for a timeout message
-            diagnostics = re.sub(rf"(?<![\w-]){re.escape(conversation_id.lower())}(?![\w-])", "", diagnostics)
+        # A "conversation ... not found" line quotes the caller's ID, which could contain such a phrase
+        diagnostics = "\n".join(
+            line
+            for line in combined_err.splitlines()
+            if not ("not found" in line and ("conversation" in line or "trajectory" in line))
+        )
         # agy spells these with spaces, hyphens or underscores depending on version and message
         normalized_err = re.sub(r"[-_]", " ", diagnostics)
         if any(tok in normalized_err for tok in ("timed out", "deadline exceeded", "print timeout")):
