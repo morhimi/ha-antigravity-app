@@ -149,7 +149,7 @@ The clean model response is returned in `response_variable['content']['response'
 
 ### Advanced REST API Features
 
-- **Permissions (`read_only`, `permission_mode`)**: Calls with `files` are read-only by default, because an image or document can contain text aimed at the agent. `agy` can then read files but cannot run commands, write files, open URLs, or call MCP tools, and is denied `secrets.yaml`, `.storage`, the app's own options and MCP token, SSH keys, `/ssl`, and `/backup`. Pass `"read_only": false` to let such a call act, or `"read_only": true` to restrict a text-only call. All other calls follow `permission_mode`: `turbo` allows everything, while in the other modes anything that would need approval is denied and noted in the app log (the call still returns `200`).
+- **Permissions (`read_only`, `permission_mode`)**: Calls with `files` are read-only by default, because an image or document can contain text aimed at the agent. `agy` can then read files but cannot run commands, write files, open URLs, or call MCP tools, and is denied `secrets.yaml`, `.storage`, the app's own options and MCP token, Google and GitHub logins, SSH keys, `/ssl`, and `/backup`. Pass `"read_only": false` to let such a call act, or `"read_only": true` to restrict a text-only call. All other calls follow `permission_mode`: `turbo` allows everything, while in the other modes anything that would need approval is denied and noted in the app log (the call still returns `200`).
 - **API Token (`api_token`)**: Set `api_token` in the app configuration to require it on every route except `GET /health` (`401` otherwise). Add the header to `rest_command`, and to any `rest:` sensor that polls `/api/usage`:
 
 ```yaml
@@ -212,6 +212,7 @@ All stateful data lives on `/data` and survives app restarts, container upgrades
 | :--- | :--- | :--- |
 | Connection refused to `:8120` from another LAN host | Port `8120/tcp` is internal-only by default (`null`) | Call `http://68eea963-antigravity:8120` from HA Core, or map `8120` under App **Configuration → Network** for LAN access. |
 | `GET /health` returns `"authenticated": false` or `GET /api/usage` returns `500` (`not signed in`) | One-time Google OAuth sign-in has not been completed yet | Open **Antigravity** in the sidebar and complete the Google Account OAuth flow. |
+| REST API calls return `401 Unauthorized` after setting `api_token` | The caller does not send the token | Add the `authorization` header (`Bearer <api_token>`) to `rest_command` and to every `rest:` sensor except `/health`, as shown under [Advanced REST API Features](#advanced-rest-api-features). |
 | `POST /api/generate` returns `404 Not Found` for `conversation_id` | Conversation was ephemeral, deleted, or never existed | Omit `conversation_id` (and set `"ephemeral": false`) to start a new persistent conversation. |
 | `POST /api/generate` returns `504 Gateway Timeout` | Long video analysis or tool turn exceeded `timeout` | Raise `timeout` in the request payload (and `rest_command` `timeout`), or switch to `"async": true` with `event_type`. |
 | New App version is not visible in Home Assistant Updates | Supervisor App Store cache has not refreshed from GitHub | Run `ha store reload` or click **Settings → Apps → App Store → ⋮ → Check for updates**. |

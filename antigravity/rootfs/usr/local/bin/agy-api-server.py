@@ -60,7 +60,7 @@ HTTP_READ_TIMEOUT = float(os.environ.get("AGY_HTTP_READ_TIMEOUT", "10"))
 USAGE_CACHE_TTL = float(os.environ.get("AGY_USAGE_CACHE_TTL", "60"))
 # Removed from the environment so agy and the commands it runs do not inherit it
 API_TOKEN = os.environ.pop("AGY_API_TOKEN", "").strip()
-PERMISSION_MODE = os.environ.get("AGY_PERMISSION_MODE", "turbo").strip().lower()
+PERMISSION_MODE = os.environ.get("AGY_PERMISSION_MODE", "default").strip().lower()
 TERMINATE_GRACE = float(os.environ.get("AGY_TERMINATE_GRACE", "2"))
 AGY_BIN = os.environ.get("AGY_BIN") or (
     "/data/bin/agy" if os.path.exists("/data/bin/agy") else (shutil.which("agy") or "/usr/local/bin/agy")
@@ -91,6 +91,15 @@ READ_ONLY_DENY_RULES = (
     "read_file(/data/options.json)",
     "read_file(/data/.gemini/config/mcp_config.json)",
     "read_file(/root/.gemini/config/mcp_config.json)",
+    # agy blocks its own login folder as well; only these parts, as it may read others itself
+    "read_file(/data/.gemini/antigravity-cli/antigravity_state.pbtxt)",
+    "read_file(/root/.gemini/antigravity-cli/antigravity_state.pbtxt)",
+    "read_file(/data/.gemini/antigravity-cli/conversations)",
+    "read_file(/root/.gemini/antigravity-cli/conversations)",
+    "read_file(/data/.config/gh)",
+    "read_file(/root/.config/gh)",
+    "read_file(/data/.gitconfig)",
+    "read_file(/root/.gitconfig)",
     "read_file(/data/.ssh)",
     "read_file(/root/.ssh)",
     "read_file(/proc)",

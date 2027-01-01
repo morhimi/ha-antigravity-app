@@ -232,6 +232,7 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.mock_agy.chmod(self.mock_agy.stat().st_mode | stat.S_IEXEC)
 
         os.environ["AGY_BIN"] = str(self.mock_agy)
+        os.environ["AGY_PERMISSION_MODE"] = "turbo"
         os.environ["AGY_WORKSPACE"] = str(self.temp_path)
         os.environ["AGY_MEDIA_DIR"] = str(self.media_dir)
         os.environ["AGY_STATE_FILE"] = str(self.state_file)
@@ -930,7 +931,9 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         args = await self._generate_args({"prompt": "look", "files": ["/share/snap.jpg"]})
         rules = json.loads(args[args.index("--settings") + 1])["permissions"]
         self.assertEqual(rules["allow"], ["read_file(/share/snap.jpg)"])
-        for rule in ("command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "read_file(/proc)", "read_file(/ssl)"):
+        for rule in ("command(*)", "write_file(*)", "mcp(*)", "read_url(*)", "read_file(/proc)", "read_file(/ssl)",
+                     "read_file(/data/.config/gh)", "read_file(/data/.gitconfig)",
+                     "read_file(/data/.gemini/antigravity-cli/conversations)"):
             self.assertIn(rule, rules["deny"])
         self.assertNotIn("--dangerously-skip-permissions", args)
 
@@ -943,6 +946,10 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
 
         status, _ = await self._request("POST", "/api/generate", {"prompt": "look", "read_only": "maybe"})
         self.assertEqual(status, 400)
+
+    async def test_missing_permission_mode_does_not_skip_permissions(self) -> None:
+        del os.environ["AGY_PERMISSION_MODE"]
+        self.assertEqual(load_server_module().PERMISSION_MODE, "default")
 
     async def test_text_calls_follow_permission_mode(self) -> None:
         self.assertIn("--dangerously-skip-permissions", await self._generate_args({"prompt": "hi"}))
