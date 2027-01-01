@@ -1063,6 +1063,35 @@ class TestAgyApiServer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 504, body)
         self.assertEqual(body["message"], "agy process timed out after 15 seconds")
 
+    async def test_each_timeout_wording_returns_504_but_an_id_does_not(self) -> None:
+        stderr = ""
+
+        async def _fake_run(*_args: object, **_kwargs: object) -> tuple[int, str, str]:
+            return 3, "", stderr
+
+        self.srv_mod._run_agy = _fake_run
+        for stderr in (
+            "print timeout after 15s",
+            "print-timeout reached",
+            '{"reason":"print_timeout"}',
+            '{"status":"DEADLINE_EXCEEDED"}',
+            "context deadline exceeded",
+            "request timed out",
+        ):
+            with self.subTest(stderr):
+                self.assertEqual((await self._request("POST", "/api/generate", {"prompt": "hi"}))[0], 504)
+
+        # The ID comes from the caller, so its text says nothing about what went wrong
+        for cid in ("deadline_exceeded", "Print-Timeout"):
+            stderr = f'conversation "{cid}" not found'
+            with self.subTest(cid):
+                status, _ = await self._request("POST", "/api/generate", {"prompt": "hi", "conversation_id": cid})
+                self.assertEqual(status, 404)
+
+        stderr = "print timeout after 15s"
+        status, _ = await self._request("POST", "/api/generate", {"prompt": "hi", "conversation_id": "e"})
+        self.assertEqual(status, 504)
+
     async def test_timeout_stops_child_processes(self) -> None:
         status, _ = await self._request("POST", "/api/generate", {"prompt": "SIMULATE_CHILD", "timeout": 1})
         self.assertEqual(status, 504)
