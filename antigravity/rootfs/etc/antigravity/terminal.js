@@ -33,7 +33,8 @@
       const start = lines[first].indexOf("https://");
       if (start === -1) continue;
       let url = lines[first].slice(start).trimEnd();
-      // The link fills each line before it continues on the next, so a shorter line is its last
+      // The link fills each line before it continues on the next, so a shorter line is its last.
+      // If its last line happens to be full, the gap that agy leaves below the link ends it.
       const width = lines[first].trimEnd().length;
       let next = first + 1;
       while (
@@ -169,15 +170,19 @@
     const link = bar.querySelector("a");
     const input = bar.querySelector("input");
     let misses = 0;
+    let rowsWithLink = 0;
 
     setInterval(() => {
       const found = findSignInUrl(screenLines());
       // Ignore a single miss, which can be a half-drawn screen
       misses = found ? 0 : misses + 1;
+      if (found) rowsWithLink = window.term.rows;
       if (!found && misses < 2) return;
-      // An on-screen keyboard shrinks the terminal, which can push the link out of view
+      // An on-screen keyboard shrinks the terminal, which can push the link out of view.
+      // At full size a missing link means that sign-in is over, and a code left in the
+      // box must not be sent to the shell.
       const inUse = !bar.hidden && (input.value || bar.contains(document.activeElement));
-      if (!found && inUse) return;
+      if (!found && inUse && window.term.rows < rowsWithLink) return;
       if (found === signInUrl) return;
       signInUrl = found;
       if (found) link.href = found;
