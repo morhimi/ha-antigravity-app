@@ -5,7 +5,7 @@
 **Check these before updating:**
 
 - `POST /api/generate` calls with `files` are now read-only by default: `agy` can look at the files but cannot run commands, write files, open URLs, or call MCP tools, whatever text an image contains. Pass `"read_only": false` for calls that must act on what they see.
-- REST API calls now follow `permission_mode`. They used to run with `--dangerously-skip-permissions` in every mode. Nothing changes under `turbo` (the default); in the other modes, actions that need approval are denied because nobody is there to approve them.
+- REST API calls now follow `permission_mode`. They used to run with `--dangerously-skip-permissions` in every mode. Nothing changes under `turbo` (the default); in the other modes, actions that need approval are denied because nobody is there to approve them. Such a call returns HTTP `403` with the missing permission, or `200` with a `denied` field if `agy` could still answer.
 - For synchronous calls, time spent waiting for a free slot now counts towards `timeout`.
 
 **Security**

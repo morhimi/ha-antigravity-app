@@ -23,7 +23,7 @@
     - Body fields: `prompt` *(required)*, `files` (images, `.mp4`/audio, PDFs, Office/OpenDocument docs & spreadsheets on `agy >= 1.6.1`), `model`, `effort` (`none|low|medium|high|xhigh|max`), `timeout`, `json_schema`, `conversation_id`, `ephemeral`, `disable_slash_commands`, `read_only` (default `true` with `files`: no commands, writes, URLs, or MCP; other calls follow `permission_mode`), `async`, `event_type`, `request_id`, `metadata`.
   - `POST /api/conversations/compact` -> `200` `{status, dry_run, delete_backups, output}` (optional `dry_run`, `delete_backups`, `conversation_ids`)
   - `POST /api/cleanup-orphans` -> `200` `{status, orphaned_conversations, removed_rows, removed_annotations, removed_proto_entries}`
-- **Status Codes**: `200`, `202`, `400`, `401`, `404` (unknown route or `conversation_id`), `408`, `413`, `500`, `504`.
+- **Status Codes**: `200`, `202`, `400`, `401`, `403` (`agy` needed a permission the call does not have), `404` (unknown route or `conversation_id`), `408`, `413`, `500`, `504`.
 
 ## Configuration Options (`antigravity/config.yaml`)
 

@@ -118,8 +118,8 @@ class TestInitAndWelcome(unittest.TestCase):
             with self.subTest(mode), tempfile.TemporaryDirectory() as tmp:
                 settings = Path(tmp) / ".gemini" / "antigravity-cli" / "settings.json"
                 settings.parent.mkdir(parents=True)
-                # "default" is what releases before 1.12.0 saved
-                settings.write_text('{"agentMode": "default", "theme": "dark"}', encoding="utf-8")
+                # Releases before 1.12.0 saved these two, and agy rejects or ignores them
+                settings.write_text('{"agentMode": "default", "permissionPreset": "Default", "theme": "dark"}', encoding="utf-8")
                 subprocess.run(
                     ["bash", "-c", script.replace("/data/", f"{tmp}/"), "agy-apply-mode", mode, "/homeassistant"],
                     check=True,
@@ -127,6 +127,7 @@ class TestInitAndWelcome(unittest.TestCase):
                 saved = json.loads(settings.read_text(encoding="utf-8"))
                 self.assertEqual(saved.get("agentMode"), agent_mode)
                 self.assertEqual("agentMode" in saved, agent_mode is not None)
+                self.assertNotIn("permissionPreset", saved)
                 self.assertEqual(saved["theme"], "dark")
 
 
