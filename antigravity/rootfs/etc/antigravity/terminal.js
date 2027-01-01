@@ -33,11 +33,21 @@
       const start = lines[first].indexOf("https://");
       if (start === -1) continue;
       let url = lines[first].slice(start).trimEnd();
+      // The link fills each line before it continues on the next, so a shorter line is its last
+      const width = lines[first].trimEnd().length;
       let next = first + 1;
-      while (next < lines.length && URL_CHARS.test(lines[next].trim())) url += lines[next++].trim();
-      // Both sign-in screens leave a gap after the link. Without one, the end of the
-      // link may be scrolled out of view, below the screen or behind the tmux status bar.
-      const ended = next < lines.length && BLANK_OR_RULE.test(lines[next]);
+      while (
+        next < lines.length &&
+        lines[next - 1].trimEnd().length >= width &&
+        URL_CHARS.test(lines[next].trim())
+      ) {
+        url += lines[next++].trim();
+      }
+      // After a full line without a gap below it, the rest of the link may be out of view:
+      // below the screen or behind the tmux status bar.
+      const ended =
+        lines[next - 1].trimEnd().length < width ||
+        (next < lines.length && BLANK_OR_RULE.test(lines[next]));
       if (ended && URL_CHARS.test(url) && isSignInUrl(url)) return url;
     }
     return null;
@@ -82,11 +92,14 @@
     const term = window.term;
     if (!term) return [];
     const buffer = term.buffer.active;
+    const read = (row) => buffer.getLine(row)?.translateToString(true) ?? "";
+    // On a short screen the link can start above the first visible line. Go back only
+    // while the text looks like part of a link, so older links stay out of reach.
+    let top = buffer.viewportY;
+    const limit = Math.max(0, top - 25);
+    while (top > limit && URL_CHARS.test(read(top).trim())) top--;
     const lines = [];
-    for (let row = 0; row < term.rows; row++) {
-      const line = buffer.getLine(buffer.viewportY + row);
-      lines.push(line ? line.translateToString(true) : "");
-    }
+    for (let row = top; row < buffer.viewportY + term.rows; row++) lines.push(read(row));
     return lines;
   }
 
@@ -154,6 +167,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     const bar = createBar();
     const link = bar.querySelector("a");
+    const input = bar.querySelector("input");
     let misses = 0;
 
     setInterval(() => {
@@ -161,6 +175,9 @@
       // Ignore a single miss, which can be a half-drawn screen
       misses = found ? 0 : misses + 1;
       if (!found && misses < 2) return;
+      // An on-screen keyboard shrinks the terminal, which can push the link out of view
+      const inUse = !bar.hidden && (input.value || bar.contains(document.activeElement));
+      if (!found && inUse) return;
       if (found === signInUrl) return;
       signInUrl = found;
       if (found) link.href = found;

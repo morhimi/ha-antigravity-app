@@ -82,6 +82,10 @@ class TestWebTerminal(unittest.TestCase):
         self.assertEqual(_find_sign_in_url([_sign_in_url(), "", "token exchange failed", newest, ""]), newest)
         pieces = [newest[i:i + 43] for i in range(0, len(newest), 43)]
         self.assertEqual(_find_sign_in_url([*pieces, ""]), newest)
+        # Text right below the link must not become part of it
+        for text in ("---", "Code:", "root@antigravity:/homeassistant#"):
+            with self.subTest(text):
+                self.assertEqual(_find_sign_in_url([*pieces, text, ""]), newest)
         for lines in (
             [],
             pieces[:-1],
