@@ -10,7 +10,8 @@ configuration:
       Controls how Antigravity executes terminal commands, edits files, and
       reviews artifacts (turbo = full autonomy with no prompts or sandbox;
       auto = auto-evaluate safe commands; default = ask before sensitive
-      operations; request_review = always ask for approval).
+      operations; request_review = always ask for approval). REST API calls
+      follow this mode too; anything that would ask is denied there.
   remote_control:
     name: Enable Remote Control Daemon
     description: >-
@@ -37,6 +38,12 @@ configuration:
     name: Local REST API Port
     description: >-
       Internal TCP port for the Antigravity REST API daemon (default: 8120).
+  api_token:
+    name: Local REST API Token (Optional)
+    description: >-
+      Optional secret that REST API callers must send as an
+      'Authorization: Bearer' header. Without it, any other app on Home
+      Assistant's internal network can call the API. GET /health stays open.
   default_model:
     name: Default REST API Model
     description: >-

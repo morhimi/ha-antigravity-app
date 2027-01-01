@@ -1,0 +1,12 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Antigravity CLI
+# Admits only Home Assistant Ingress to the web terminal (port 8099 -> ttyd)
+# ==============================================================================
+
+set -euo pipefail
+
+bashio::log.info "Starting Ingress gate on port 8099 (Home Assistant Ingress only)..."
+
+exec /usr/sbin/nginx -c /etc/antigravity/nginx.conf

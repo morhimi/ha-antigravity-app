@@ -52,6 +52,8 @@ jobs:
         run: |
           shellcheck -x \
             antigravity/rootfs/etc/s6-overlay/scripts/init-antigravity.sh \
+            antigravity/rootfs/etc/s6-overlay/s6-rc.d/nginx/run \
+            antigravity/rootfs/etc/s6-overlay/s6-rc.d/nginx/finish \
             antigravity/rootfs/etc/s6-overlay/s6-rc.d/ttyd/run \
             antigravity/rootfs/etc/s6-overlay/s6-rc.d/ttyd/finish \
             antigravity/rootfs/etc/s6-overlay/s6-rc.d/agy-remote/run \
@@ -83,7 +85,8 @@ jobs:
             tests/test_generate_badges.py \
             tests/test_ha_ws.py \
             tests/test_init_and_welcome.py \
-            tests/test_patch_beta_metadata.py
+            tests/test_patch_beta_metadata.py \
+            tests/test_web_terminal.py
           python3 -m py_compile \
             antigravity/rootfs/usr/local/bin/agy-api-server.py \
             antigravity/rootfs/usr/local/bin/agy-github-auth \
@@ -102,7 +105,8 @@ jobs:
             tests/test_generate_badges.py \
             tests/test_ha_ws.py \
             tests/test_init_and_welcome.py \
-            tests/test_patch_beta_metadata.py
+            tests/test_patch_beta_metadata.py \
+            tests/test_web_terminal.py
           python3 -m unittest discover -s tests -v
 
       - name: Run actionlint on GitHub Actions workflows
@@ -219,7 +223,7 @@ jobs:
             antigravity:smoke-test
 
           for _ in {1..30}; do
-            if curl -fsS http://127.0.0.1:8099/ >/dev/null 2>&1 \
+            if docker exec antigravity-smoke curl -fsS http://127.0.0.1:8099/ >/dev/null 2>&1 \
               && curl -fsS http://127.0.0.1:8120/health >/dev/null 2>&1; then
               break
             fi
@@ -228,8 +232,15 @@ jobs:
 
           docker logs antigravity-smoke
 
-          # 1. Verify ttyd Ingress endpoint is serving HTTP 200
-          curl -fsS http://127.0.0.1:8099/ >/dev/null
+          # 1. Verify the web terminal is served through the Ingress gate, and refused to anyone else
+          #    (requests from the runner arrive from the Docker bridge, like another app would)
+          docker exec antigravity-smoke curl -fsS http://127.0.0.1:8099/ >/dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/)" = "403"
+          container_ip="$(docker exec antigravity-smoke hostname -i | awk '{print $1}')"
+          if docker exec antigravity-smoke curl -s --max-time 3 "http://${container_ip}:7681/" >/dev/null; then
+            echo "ERROR: ttyd must listen on loopback only"
+            exit 1
+          fi
 
           # 1b. Verify agy-api REST endpoint reflects default_timeout=180, auth=true, and version
           curl -fsS http://127.0.0.1:8120/health | jq -e '
@@ -332,7 +343,7 @@ jobs:
             '.userSettings.permissionPreset == "AGENT_PERMISSION_PRESET_REQUEST_REVIEW"' \
             /data/.gemini/config/config.json
           docker exec antigravity-smoke jq -e \
-            '.permissionPreset == "Request Review" and .agentMode == "default"' \
+            '.permissionPreset == "Request Review" and (has("agentMode") | not)' \
             /data/.gemini/antigravity-cli/settings.json
 
           docker exec antigravity-smoke /usr/local/bin/agy-apply-mode default /homeassistant
@@ -340,7 +351,7 @@ jobs:
             '.userSettings.permissionPreset == "AGENT_PERMISSION_PRESET_DEFAULT"' \
             /data/.gemini/config/config.json
           docker exec antigravity-smoke jq -e \
-            '.permissionPreset == "Default" and .agentMode == "default"' \
+            '.permissionPreset == "Default" and (has("agentMode") | not)' \
             /data/.gemini/antigravity-cli/settings.json
 
           # Restore turbo mode
@@ -427,8 +438,13 @@ jobs:
             '
           curl -fsS -X POST http://127.0.0.1:8120/api/generate \
             -H "Content-Type: application/json" \
+            -d '{"prompt":"look","files":["/media/snap.jpg"]}' \
+            | jq -e '(.response | contains("command(*)")) and (.response | contains("skip-permissions") | not)'
+          curl -fsS -X POST http://127.0.0.1:8120/api/generate \
+            -H "Content-Type: application/json" \
             -d '{"prompt":"persist-prompt","ephemeral":false}' \
-            | jq -e '.status == "success" and .conversation_id == "e2e-conv-1"'
+            | jq -e '.status == "success" and .conversation_id == "e2e-conv-1"
+              and (.response | contains("--dangerously-skip-permissions"))'
           curl -fsS -X POST http://127.0.0.1:8120/api/cleanup-orphans \
             | jq -e '.status == "ok" and .orphaned_conversations == 0'
           curl -fsS -X POST http://127.0.0.1:8120/api/generate \
@@ -522,7 +538,7 @@ jobs:
           chmod 600 "${cache_dir}/addons.self.options.config.cache"
           docker restart antigravity-smoke
           for _ in {1..30}; do
-            if curl -fsS http://127.0.0.1:8099/ >/dev/null 2>&1; then
+            if docker exec antigravity-smoke curl -fsS http://127.0.0.1:8099/ >/dev/null 2>&1; then
               break
             fi
             sleep 1

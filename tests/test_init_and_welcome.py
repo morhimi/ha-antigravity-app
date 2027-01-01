@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import subprocess
@@ -11,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INIT_SCRIPT = REPO_ROOT / "antigravity" / "rootfs" / "etc" / "s6-overlay" / "scripts" / "init-antigravity.sh"
+APPLY_MODE_SCRIPT = REPO_ROOT / "antigravity" / "rootfs" / "usr" / "local" / "bin" / "agy-apply-mode"
 WELCOME_SCRIPT = REPO_ROOT / "antigravity" / "rootfs" / "usr" / "local" / "bin" / "agy-welcome"
 
 
@@ -108,6 +110,24 @@ class TestInitAndWelcome(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(res_fb.returncode, 0)
+
+    def test_apply_mode_writes_only_agent_modes_agy_accepts(self) -> None:
+        script = APPLY_MODE_SCRIPT.read_text(encoding="utf-8")
+        expected = {"turbo": "auto", "auto": "auto", "default": None, "request_review": None}
+        for mode, agent_mode in expected.items():
+            with self.subTest(mode), tempfile.TemporaryDirectory() as tmp:
+                settings = Path(tmp) / ".gemini" / "antigravity-cli" / "settings.json"
+                settings.parent.mkdir(parents=True)
+                # "default" is what releases before 1.12.0 saved
+                settings.write_text('{"agentMode": "default", "theme": "dark"}', encoding="utf-8")
+                subprocess.run(
+                    ["bash", "-c", script.replace("/data/", f"{tmp}/"), "agy-apply-mode", mode, "/homeassistant"],
+                    check=True,
+                )
+                saved = json.loads(settings.read_text(encoding="utf-8"))
+                self.assertEqual(saved.get("agentMode"), agent_mode)
+                self.assertEqual("agentMode" in saved, agent_mode is not None)
+                self.assertEqual(saved["theme"], "dark")
 
 
 if __name__ == "__main__":

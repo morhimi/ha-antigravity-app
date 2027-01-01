@@ -26,6 +26,7 @@ RUN \
         less \
         nano \
         netcat-openbsd \
+        nginx \
         openssh-client \
         openssl \
         procps \

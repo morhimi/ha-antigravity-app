@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # ==============================================================================
 # Home Assistant App: Antigravity CLI
-# Starts the ttyd Ingress Web Terminal on port 8099
+# Starts the ttyd web terminal on loopback; nginx exposes it to Ingress on 8099
 # ==============================================================================
 
 set -euo pipefail
@@ -21,13 +21,18 @@ fi
 cd "${workspace_dir}" || exit 1
 
 agy_version="$(/usr/local/bin/agy --version 2>/dev/null || echo 'unknown')"
-bashio::log.info "Starting Antigravity Ingress web terminal (ttyd) on port 8099 (agy v${agy_version})..."
+bashio::log.info "Starting Antigravity Ingress web terminal (ttyd) on 127.0.0.1:7681 (agy v${agy_version})..."
 
+# Closing the tab only detaches from tmux (see agy-terminal), so ttyd's "leave
+# site?" prompt is not needed. The Option key lets Mac users select text natively
+# while tmux mouse mode is on (Shift does this on other platforms).
 exec /usr/bin/ttyd \
-    --port 8099 \
-    --interface 0.0.0.0 \
+    --port 7681 \
+    --interface 127.0.0.1 \
     --writable \
     --debug 1 \
     -t fontSize=14 \
     -t titleFixed="Antigravity CLI" \
+    -t disableLeaveAlert=true \
+    -t macOptionClickForcesSelection=true \
     /usr/local/bin/agy-terminal

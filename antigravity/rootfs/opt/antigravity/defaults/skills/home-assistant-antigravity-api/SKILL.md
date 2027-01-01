@@ -51,6 +51,7 @@ rest_command:
         | combine({"conversation_id": conversation_id} if conversation_id is defined else {})
         | combine({"ephemeral": (ephemeral | bool)} if ephemeral is defined else {})
         | combine({"disable_slash_commands": (disable_slash_commands | bool)} if disable_slash_commands is defined else {})
+        | combine({"read_only": (read_only | bool)} if read_only is defined else {})
         | combine({"async": (async | bool)} if async is defined else {})
         | combine({"event_type": event_type} if event_type is defined else {})
         | combine({"request_id": request_id} if request_id is defined else {})
@@ -66,6 +67,8 @@ rest_command:
 - **Keep stateless calls ephemeral (`ephemeral: true`)**: Single-shot calls default to `ephemeral: true` so frequent motion/camera triggers clean up conversation databases/summaries and never crowd out interactive Remote Control history (the CLI prunes past ~500 conversations). Pass `"ephemeral": false` (and reuse `"conversation_id"`) only when you want multi-turn continuity.
 - **Set HA `rest_command` `timeout` >= `api_timeout + 10`s**: `agy-api` passes `--print-timeout <timeout>s` and enforces a `timeout + 5`s hard-kill backstop. Setting HA's `timeout` to at least `api_timeout + 10` prevents HA from aborting the HTTP connection before `agy-api` cleans up and returns JSON. For long video/analysis jobs, use `"async": true` + `"event_type"` (`202 Accepted` immediately; HA receives an event on completion).
 - **Keep `disable_slash_commands` enabled (`true` default)**: Leave `"disable_slash_commands": true` whenever prompts contain dynamic states, user input, or `/media/...` paths so text cannot accidentally expand slash commands or skills.
+- **Leave file analysis read-only (`read_only`)**: Calls with `"files"` default to `"read_only": true`, so text inside an image or document cannot make `agy` run commands, write files, open URLs, or call MCP tools. Pass `"read_only": false` only when the call must act on what it sees. Text-only calls follow the app's `permission_mode`.
+- **Send the API token when one is configured**: If the app's `api_token` option is set, add `headers:` with `authorization: !secret <name>` (value `Bearer <token>`) to the `rest_command` and to `rest:` sensors polling `/api/usage`. `/health` needs no token.
 - **Multimodal media**: Pass `/media/...` paths inside `"files": [...]` — `agy-api` automatically adds `--add-dir /media` and native vision framing.
 
 ---

@@ -23,6 +23,11 @@ default_model="$(bashio::config 'default_model')"
 default_timeout="$(bashio::config 'default_timeout')"
 default_ephemeral="$(bashio::config 'default_ephemeral')"
 workspace_dir="$(bashio::config 'workspace_dir')"
+permission_mode="$(bashio::config 'permission_mode')"
+api_token=""
+if bashio::config.has_value 'api_token'; then
+    api_token="$(bashio::config 'api_token')"
+fi
 
 if [ -z "${api_port}" ] || [ "${api_port}" = "null" ]; then
     api_port="8120"
@@ -36,6 +41,9 @@ fi
 if [ -z "${default_ephemeral}" ] || [ "${default_ephemeral}" = "null" ]; then
     default_ephemeral="true"
 fi
+if [ -z "${permission_mode}" ] || [ "${permission_mode}" = "null" ]; then
+    permission_mode="default"
+fi
 if [ -z "${workspace_dir}" ] || [ "${workspace_dir}" = "null" ]; then
     workspace_dir="/homeassistant"
 fi
@@ -48,6 +56,8 @@ export AGY_DEFAULT_MODEL="${default_model}"
 export AGY_DEFAULT_TIMEOUT="${default_timeout}"
 export AGY_DEFAULT_EPHEMERAL="${default_ephemeral}"
 export AGY_WORKSPACE="${workspace_dir}"
+export AGY_PERMISSION_MODE="${permission_mode}"
+export AGY_API_TOKEN="${api_token}"
 
 agy_version="$(/usr/local/bin/agy --version 2>/dev/null || echo 'unknown')"
 bashio::log.info "Starting Antigravity REST API bridge on port ${AGY_API_PORT} (model: ${AGY_DEFAULT_MODEL}, timeout: ${AGY_DEFAULT_TIMEOUT}s, ephemeral: ${AGY_DEFAULT_EPHEMERAL}, agy v${agy_version})..."

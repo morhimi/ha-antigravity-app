@@ -17,6 +17,12 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
    - The background `agy-remote` service automatically launches the `agy remote-control` daemon under your configured **Instance Name** (default: `home-assistant`).
    - Open [https://antigravity.google.com/](https://antigravity.google.com/) from any browser or mobile device to connect to your `home-assistant` instance remotely.
 
+### Using the Web Terminal
+
+- The terminal is one persistent `tmux` session shared by every browser tab. Closing the tab leaves a running agent alone, and reopening it brings you back to the same screen. Type `exit` to end the session; restarting the app ends it too.
+- To select text for copying, hold **Shift** (**Option** on a Mac) while dragging. `tmux` mouse mode is on so the wheel can scroll; set `set -g mouse off` in `/data/.tmux.conf` if you prefer plain selection.
+- The terminal accepts connections only from Home Assistant Ingress. Ingress itself admits any signed-in Home Assistant user, not only administrators, so treat every account on your instance as trusted with a root shell in this app.
+
 ---
 
 ## Configuration Options
@@ -24,12 +30,13 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `instance_name` | `"home-assistant"` | Machine name displayed in Antigravity Remote Control. |
-| `permission_mode` | `"turbo"` | Default working/permission mode (`turbo`, `auto`, `default`, `request_review`) applied to both Remote Control (`config.json`) and interactive CLI (`settings.json`). |
+| `permission_mode` | `"turbo"` | Default working/permission mode (`turbo`, `auto`, `default`, `request_review`) applied to Remote Control (`config.json`), the interactive CLI (`settings.json`), and REST API calls that are not `read_only`. |
 | `remote_control` | `true` | Keep the `agy remote-control` daemon running in the background. |
 | `auto_update_cli` | `true` | Automatically update the `/data/bin/agy` binary from upstream on startup and hourly via the release manifest, and automatically restart only the `agy remote-control` daemon whenever the binary on disk is upgraded (including background self-updates). When `false`, exports `AGY_CLI_DISABLE_AUTO_UPDATE=true` across container services (`agy >= 1.6.2`) so `agy`'s built-in updater stays disabled; `/data/bin/agy` still upgrades if a newer binary is baked into a new App image. |
 | `workspace_dir` | `"/homeassistant"` | Default working directory (`/homeassistant` is also symlinked at `/config`). |
 | `api_enabled` | `true` | Run the local HTTP REST API daemon (`agy-api`) on `api_port` for Home Assistant automations. |
 | `api_port` | `8120` | Internal TCP port for the local REST API daemon (reachable by Home Assistant Core at `http://68eea963-antigravity:8120`; disabled on the host LAN by default under **Network**). |
+| `api_token` | *(optional)* | Secret that REST API callers must send as `Authorization: Bearer <token>` on every route except `GET /health`. Recommended, because without it any other app on Home Assistant's internal network can call the API. |
 | `default_model` | `"gemini-helium-low"` | Default model used by `/api/generate` when `model` is omitted in the request payload. |
 | `default_timeout` | `120` | Default timeout (10–600 seconds) for `/api/generate` when `timeout` is omitted in the request payload. |
 | `default_ephemeral` | `true` | Automatically clean up temporary conversation artifacts (`conversations/<id>.db*`, `brain/<id>/`, `annotations/<id>.pbtxt`, `conversation_summaries.db` rows, `jetbox_summaries_proto.pb`, and `agyhub_summaries_proto.pb`) after single-shot `/api/generate` calls when `conversation_id` is omitted. |
@@ -45,7 +52,7 @@ This app runs the **Google Antigravity CLI (`agy`)** inside a persistent Debian 
 
 ## Local REST API for Automations (`agy-api`)
 
-When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on port `8120` (internal Docker URL: `http://68eea963-antigravity:8120` — note the `68eea963` prefix is Home Assistant's hash of the repository URL, so forked or local installs use their own slug prefix; host LAN exposure is disabled by default via `8120/tcp: null` — **do not expose port `8120` to untrusted LANs or the internet**, as the API has no bearer authentication and runs `agy --dangerously-skip-permissions`). Requests are queued with a concurrency cap of `2` active inferences, a `10s` HTTP read timeout, and a `1 MiB` (`1048576` bytes) max body size.
+When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on port `8120` (internal Docker URL: `http://68eea963-antigravity:8120` — note the `68eea963` prefix is Home Assistant's hash of the repository URL, so forked or local installs use their own slug prefix; host LAN exposure is disabled by default via `8120/tcp: null` — **do not expose port `8120` to untrusted LANs or the internet**, especially without an `api_token`, as callers can run `agy` with the permissions of your `permission_mode`). Requests are queued with a concurrency cap of `2` active inferences, a `10s` HTTP read timeout, and a `1 MiB` (`1048576` bytes) max body size.
 
 ### Endpoints Overview
 
@@ -66,11 +73,12 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 | `files` | `string[] \| string` | `[]` | File paths to analyze (e.g. `/media/doorbell/clip.mp4`, `.jpg`, `.png`, audio, PDF, or Office/OpenDocument docs & spreadsheets on `agy >= 1.6.1`); automatically passes `--add-dir /media` and a native multimodal directive. |
 | `model` | `string` | `default_model` (`gemini-helium-low`) | Model ID from `agy models`. |
 | `effort` | `string` | Derived from model suffix or `low` | Reasoning effort: `none`, `low`, `medium`, `high`, `xhigh`, or `max` (model-dependent). |
-| `timeout` | `int` | `default_timeout` (`120`) | Positive integer timeout in seconds (passes `--print-timeout <timeout>s`). |
+| `timeout` | `int` | `default_timeout` (`120`) | Positive integer timeout in seconds (passed as `--print-timeout`). For synchronous calls it includes time spent waiting for a free slot. |
 | `json_schema` | `object \| string` | `null` | JSON Schema passed via `--json-schema`; parsed JSON returned in `structured`. |
 | `conversation_id` | `string` | `null` | Existing conversation UUID to resume (`--conversation`); forces `ephemeral: false`. |
 | `ephemeral` | `bool` | `default_ephemeral` (`true`) | Clean up temporary conversation files/SQLite/protobuf state after completion (ignored when `conversation_id` is set). |
 | `disable_slash_commands` | `bool` | `true` | Pass `--disable-slash-commands` so prompts and `/media/...` paths never trigger slash-command or skill expansion. |
+| `read_only` | `bool` | `true` with `files`, otherwise `false` | Only let `agy` read and answer: no commands, file writes, URLs, or MCP tools. |
 | `async` | `bool` | `false` | Return `202 Accepted` immediately and fire a Home Assistant Core event on completion (automatically `true` when `event_type` is set). |
 | `event_type` | `string` | `"agy_generate_complete"` | HA event name fired in async mode (`^[A-Za-z0-9_.-]{1,128}$`). |
 | `request_id` | `string` | Random 32-hex UUID | Correlation ID echoed in the `202` response and async HA event payload. |
@@ -98,12 +106,13 @@ When `api_enabled: true`, the app runs a lightweight async HTTP REST daemon on p
 | :--- | :--- |
 | `200 OK` | Request completed successfully. |
 | `202 Accepted` | Async inference queued; completion will fire `event_type` in Home Assistant. |
-| `400 Bad Request` | Malformed JSON, non-object payload, missing `prompt`, or invalid field (`model`, `effort`, `conversation_id`, `timeout`, `json_schema`, `ephemeral`, `disable_slash_commands`, `event_type`, `metadata`, `conversation_ids`). |
+| `400 Bad Request` | Malformed JSON, non-object payload, missing `prompt`, or invalid field (`model`, `effort`, `conversation_id`, `timeout`, `json_schema`, `ephemeral`, `disable_slash_commands`, `read_only`, `async`, `event_type`, `metadata`, `conversation_ids`). |
+| `401 Unauthorized` | `api_token` is set and the `Authorization: Bearer` header is missing or wrong. |
 | `404 Not Found` | Unknown route path or unknown `conversation_id`. |
 | `408 Request Timeout` | Client timed out sending headers or request body (>10s). |
 | `413 Payload Too Large` | Request body exceeded `1 MiB` (`1048576` bytes). |
 | `500 Internal Server Error` | Unhandled CLI or server error (`{"status": "error", "message": "..."}`). |
-| `504 Gateway Timeout` | `agy` inference exceeded `timeout` seconds. |
+| `504 Gateway Timeout` | `agy` inference exceeded `timeout` seconds, or no slot became free in that time. |
 
 ### Example `configuration.yaml` Setup
 
@@ -127,6 +136,7 @@ rest_command:
         | combine({"conversation_id": conversation_id} if conversation_id is defined else {})
         | combine({"ephemeral": (ephemeral | bool)} if ephemeral is defined else {})
         | combine({"disable_slash_commands": (disable_slash_commands | bool)} if disable_slash_commands is defined else {})
+        | combine({"read_only": (read_only | bool)} if read_only is defined else {})
         | combine({"async": (async | bool)} if async is defined else {})
         | combine({"event_type": event_type} if event_type is defined else {})
         | combine({"request_id": request_id} if request_id is defined else {})
@@ -138,6 +148,14 @@ rest_command:
 The clean model response is returned in `response_variable['content']['response']` alongside `model`, `duration_seconds`, `conversation_id`, and `usage`.
 
 ### Advanced REST API Features
+
+- **Permissions (`read_only`, `permission_mode`)**: Calls with `files` are read-only by default, because an image or document can contain text aimed at the agent. `agy` can then read files but cannot run commands, write files, open URLs, or call MCP tools, and is denied `secrets.yaml`, `.storage`, the app's own options and MCP token, Google and GitHub logins, SSH keys, `/ssl`, and `/backup`. Pass `"read_only": false` to let such a call act, or `"read_only": true` to restrict a text-only call. All other calls follow `permission_mode`: `turbo` allows everything, while in the other modes anything that would need approval is denied and noted in the app log (the call still returns `200`).
+- **API Token (`api_token`)**: Set `api_token` in the app configuration to require it on every route except `GET /health` (`401` otherwise). Add the header to `rest_command`, and to any `rest:` sensor that polls `/api/usage`:
+
+```yaml
+    headers:
+      authorization: !secret antigravity_api_authorization  # "Bearer <api_token>"
+```
 
 - **Structured JSON Outputs (`json_schema`)**: Pass `"json_schema": {"type": "object", "properties": {"person_detected": {"type": "boolean"}}, "required": ["person_detected"]}` in the payload to receive a parsed `"structured"` JSON object in `agy_res['content']['structured']`.
 - **Conversation Continuity (`conversation_id`) & Ephemeral Calls (`ephemeral`)**: Single-shot requests default to `"ephemeral": true` (controlled by `default_ephemeral`), running native `agy conversations clean --yes <id>` (which also removes child subagents) plus cleanup of `conversations/<id>.db*`, `brain/<id>/`, `annotations/<id>.pbtxt`, SQLite summary rows, and protobuf summary cache entries (`jetbox_summaries_proto.pb`, `agyhub_summaries_proto.pb`) immediately after inference. Pass `"ephemeral": false` to persist a new conversation and receive its `"conversation_id"`, or pass `"conversation_id"` from a previous call to resume an ongoing session (`agy --conversation <id>`, returning HTTP `404 Not Found` if the ID does not exist).
@@ -194,6 +212,7 @@ All stateful data lives on `/data` and survives app restarts, container upgrades
 | :--- | :--- | :--- |
 | Connection refused to `:8120` from another LAN host | Port `8120/tcp` is internal-only by default (`null`) | Call `http://68eea963-antigravity:8120` from HA Core, or map `8120` under App **Configuration → Network** for LAN access. |
 | `GET /health` returns `"authenticated": false` or `GET /api/usage` returns `500` (`not signed in`) | One-time Google OAuth sign-in has not been completed yet | Open **Antigravity** in the sidebar and complete the Google Account OAuth flow. |
+| REST API calls return `401 Unauthorized` after setting `api_token` | The caller does not send the token | Add the `authorization` header (`Bearer <api_token>`) to `rest_command` and to every `rest:` sensor except `/health`, as shown under [Advanced REST API Features](#advanced-rest-api-features). |
 | `POST /api/generate` returns `404 Not Found` for `conversation_id` | Conversation was ephemeral, deleted, or never existed | Omit `conversation_id` (and set `"ephemeral": false`) to start a new persistent conversation. |
 | `POST /api/generate` returns `504 Gateway Timeout` | Long video analysis or tool turn exceeded `timeout` | Raise `timeout` in the request payload (and `rest_command` `timeout`), or switch to `"async": true` with `event_type`. |
 | New App version is not visible in Home Assistant Updates | Supervisor App Store cache has not refreshed from GitHub | Run `ha store reload` or click **Settings → Apps → App Store → ⋮ → Check for updates**. |

@@ -5,11 +5,13 @@ Supervised by S6-overlay to provide asynchronous local LLM inference over HTTP.
 """
 
 import asyncio
+import hmac
 import json
 import logging
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -56,6 +58,10 @@ HA_API_URL = os.environ.get("AGY_HA_API_URL", "http://supervisor/core/api").rstr
 MAX_BODY_BYTES = int(os.environ.get("AGY_MAX_BODY_BYTES", str(1024 * 1024)))
 HTTP_READ_TIMEOUT = float(os.environ.get("AGY_HTTP_READ_TIMEOUT", "10"))
 USAGE_CACHE_TTL = float(os.environ.get("AGY_USAGE_CACHE_TTL", "60"))
+# Removed from the environment so agy and the commands it runs do not inherit it
+API_TOKEN = os.environ.pop("AGY_API_TOKEN", "").strip()
+PERMISSION_MODE = os.environ.get("AGY_PERMISSION_MODE", "default").strip().lower()
+TERMINATE_GRACE = float(os.environ.get("AGY_TERMINATE_GRACE", "2"))
 AGY_BIN = os.environ.get("AGY_BIN") or (
     "/data/bin/agy" if os.path.exists("/data/bin/agy") else (shutil.which("agy") or "/usr/local/bin/agy")
 )
@@ -71,6 +77,36 @@ VALID_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 SUMMARY_TABLES = ("conversation_summaries", "conversations_fts", "conversation_parents")
 PROTO_SUMMARY_FILES = ("jetbox_summaries_proto.pb", "agyhub_summaries_proto.pb")
 PROTO_LOCK = threading.Lock()
+# agy evaluates Deny > Ask > Allow, so these hold in every permission mode.
+READ_ONLY_DENY_RULES = (
+    "command(*)",
+    "write_file(*)",
+    "mcp(*)",
+    "read_url(*)",
+    "execute_url(*)",
+    "read_file(/homeassistant/secrets.yaml)",
+    "read_file(/homeassistant/.storage)",
+    "read_file(/config/secrets.yaml)",
+    "read_file(/config/.storage)",
+    "read_file(/data/options.json)",
+    "read_file(/data/.gemini/config/mcp_config.json)",
+    "read_file(/root/.gemini/config/mcp_config.json)",
+    # agy blocks its own login folder as well; only these parts, as it may read others itself
+    "read_file(/data/.gemini/antigravity-cli/antigravity_state.pbtxt)",
+    "read_file(/root/.gemini/antigravity-cli/antigravity_state.pbtxt)",
+    "read_file(/data/.gemini/antigravity-cli/conversations)",
+    "read_file(/root/.gemini/antigravity-cli/conversations)",
+    "read_file(/data/.config/gh)",
+    "read_file(/root/.config/gh)",
+    "read_file(/data/.gitconfig)",
+    "read_file(/root/.gitconfig)",
+    "read_file(/data/.ssh)",
+    "read_file(/root/.ssh)",
+    "read_file(/proc)",
+    "read_file(/run)",
+    "read_file(/backup)",
+    "read_file(/ssl)",
+)
 _VERSION_CACHE: tuple[str, float, str] | None = None
 _USAGE_CACHE: tuple[float, dict] | None = None
 
@@ -82,6 +118,111 @@ class HttpClientError(Exception):
         super().__init__(message)
         self.status_line = status_line
         self.message = message
+
+
+class AgyTimeoutError(TimeoutError):
+    """agy ran past its time limit; `stdout` holds whatever it printed before stopping."""
+
+    def __init__(self, message: str, stdout: str = "") -> None:
+        super().__init__(message)
+        self.stdout = stdout
+
+
+def _signal_process_group(proc: asyncio.subprocess.Process, sig: signal.Signals) -> None:
+    """Signal agy and everything it started (it leads its own process group)."""
+    try:
+        os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+async def _stop_process(proc: asyncio.subprocess.Process, output: asyncio.Task) -> str:
+    """Stop agy's process group, politely first, and return what it had printed."""
+    for sig, grace in ((signal.SIGTERM, TERMINATE_GRACE), (signal.SIGKILL, 1.0)):
+        _signal_process_group(proc, sig)
+        await asyncio.wait({output}, timeout=grace)
+        if output.done():
+            break
+    # Children that outlived agy itself but ignored SIGTERM
+    _signal_process_group(proc, signal.SIGKILL)
+    if not output.done():
+        output.cancel()
+        return ""
+    if output.cancelled() or output.exception() is not None:
+        return ""
+    return output.result()[0].decode(errors="replace").strip()
+
+
+async def _run_agy(
+    cmd: list[str],
+    timeout: float,
+    timeout_message: str,
+    on_cancel: Callable[[str], None] | None = None,
+) -> tuple[int, str, str]:
+    """Run agy in its own process group and return (exit code, stdout, stderr).
+
+    The whole group is stopped on timeout, and also when the caller is cancelled
+    because its HTTP client went away.
+    """
+    env = os.environ.copy()
+    env["HOME"] = "/root"
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=WORKSPACE if os.path.isdir(WORKSPACE) else "/root",
+        env=env,
+        start_new_session=True,
+    )
+    output = asyncio.create_task(proc.communicate())
+    cancelled = False
+    try:
+        await asyncio.wait({output}, timeout=timeout)
+    except asyncio.CancelledError:
+        cancelled = True
+    if output.done() and not cancelled:
+        stdout, stderr = output.result()
+        return proc.returncode or 0, stdout.decode(errors="replace").strip(), stderr.decode(errors="replace").strip()
+
+    # Stopping has to run to the end even if the client leaves meanwhile. Otherwise a
+    # process that ignores SIGTERM would live on after its inference slot is released.
+    stopping = asyncio.create_task(_stop_process(proc, output))
+    while not stopping.done():
+        try:
+            await asyncio.wait({stopping})
+        except asyncio.CancelledError:
+            cancelled = True
+    partial = stopping.result()
+    if cancelled:
+        if on_cancel is not None:
+            await asyncio.to_thread(on_cancel, partial)
+        raise asyncio.CancelledError
+    raise AgyTimeoutError(timeout_message, partial)
+
+
+def _build_permission_args(read_only: bool, files: list[str]) -> list[str]:
+    """Translate the request's permissions into agy flags.
+
+    Headless agy has nobody to ask, so anything needing approval is denied. Without
+    --dangerously-skip-permissions it follows settings.json, which agy-apply-mode
+    writes from the app's `permission_mode`.
+    """
+    if read_only:
+        rules = {
+            "allow": [f"read_file({path})" for path in files if path.startswith("/")],
+            "deny": list(READ_ONLY_DENY_RULES),
+        }
+        return ["--settings", json.dumps({"permissions": rules}, separators=(",", ":"))]
+    if PERMISSION_MODE == "turbo":
+        return ["--dangerously-skip-permissions"]
+    return []
+
+
+def _is_authorized(headers: dict[str, str]) -> bool:
+    if not API_TOKEN:
+        return True
+    scheme, _, credentials = headers.get("authorization", "").partition(" ")
+    return scheme.lower() == "bearer" and hmac.compare_digest(credentials.strip().encode(), API_TOKEN.encode())
 
 
 def _derive_effort(model: str, explicit_effort: str | None) -> str:
@@ -519,30 +660,13 @@ async def _fetch_agy_usage(force_refresh: bool = False) -> dict:
     if not force_refresh and _USAGE_CACHE and (now - _USAGE_CACHE[0]) < USAGE_CACHE_TTL:
         return {**_USAGE_CACHE[1], "cached": True}
 
-    env = os.environ.copy()
-    env["HOME"] = "/root"
-    cwd = WORKSPACE if os.path.isdir(WORKSPACE) else "/root"
-
-    proc = await asyncio.create_subprocess_exec(
-        AGY_BIN,
-        "usage",
-        "--json",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        cwd=cwd,
-        env=env,
+    returncode, raw_stdout, err_text = await _run_agy(
+        [AGY_BIN, "usage", "--json"],
+        15.0,
+        "agy usage timed out after 15 seconds",
     )
-    try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15.0)
-    except TimeoutError as err:
-        proc.kill()
-        await proc.wait()
-        raise TimeoutError("agy usage timed out after 15 seconds") from err
-
-    raw_stdout = stdout.decode("utf-8", errors="replace").strip()
-    err_text = stderr.decode("utf-8", errors="replace").strip()
-    if proc.returncode != 0:
-        raise RuntimeError(f"agy usage exited with code {proc.returncode}: {err_text or raw_stdout}")
+    if returncode != 0:
+        raise RuntimeError(f"agy usage exited with code {returncode}: {err_text or raw_stdout}")
 
     parsed = _extract_json_dict(raw_stdout)
     if parsed is None:
@@ -601,29 +725,14 @@ async def _compact_conversations(
     if conversation_ids:
         cmd.extend(conversation_ids)
 
-    env = os.environ.copy()
-    env["HOME"] = "/root"
-    cwd = WORKSPACE if os.path.isdir(WORKSPACE) else "/root"
-
     async with SEMAPHORE:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=cwd,
-            env=env,
+        returncode, raw_stdout, err_text = await _run_agy(
+            cmd,
+            120.0,
+            "agy conversations compact timed out after 120 seconds",
         )
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-        except TimeoutError as err:
-            proc.kill()
-            await proc.wait()
-            raise TimeoutError("agy conversations compact timed out after 120 seconds") from err
-
-    raw_stdout = stdout.decode("utf-8", errors="replace").strip()
-    err_text = stderr.decode("utf-8", errors="replace").strip()
-    if proc.returncode != 0:
-        raise RuntimeError(f"agy conversations compact exited with code {proc.returncode}: {err_text or raw_stdout}")
+    if returncode != 0:
+        raise RuntimeError(f"agy conversations compact exited with code {returncode}: {err_text or raw_stdout}")
 
     return {
         "status": "ok",
@@ -643,8 +752,15 @@ async def run_agy_inference(
     conversation_id: str | None = None,
     ephemeral: bool = False,
     disable_slash_commands: bool = True,
+    read_only: bool = False,
+    queue_counts: bool = True,
 ) -> dict:
-    start_time = time.time()
+    """Run one prompt through agy.
+
+    With `queue_counts`, waiting for a free slot uses up `timeout`, because a
+    synchronous caller is waiting too. Async jobs get their full time once started.
+    """
+    start_time = time.monotonic()
     effective_ephemeral = bool(ephemeral) and not bool(conversation_id)
 
     clean_files = [str(f).strip() for f in files if str(f).strip()]
@@ -659,59 +775,55 @@ async def run_agy_inference(
     else:
         full_prompt = prompt
 
-    cmd = [
-        AGY_BIN,
-        "--model",
-        model,
-        "--effort",
-        effort,
-        "--dangerously-skip-permissions",
-        "--output-format",
-        "json",
-        "--print-timeout",
-        f"{timeout}s",
-    ]
-    if disable_slash_commands:
-        cmd.append("--disable-slash-commands")
-    if clean_files and MEDIA_DIR and os.path.isdir(MEDIA_DIR):
-        cmd.extend(["--add-dir", MEDIA_DIR])
-    if json_schema:
-        cmd.extend(["--json-schema", json_schema])
-    if conversation_id:
-        cmd.extend(["--conversation", conversation_id])
-    cmd.extend(["-p", full_prompt])
+    def _build_cmd(run_timeout: float) -> list[str]:
+        cmd = [AGY_BIN, "--model", model, "--effort", effort]
+        cmd.extend(_build_permission_args(read_only, clean_files))
+        cmd.extend(["--output-format", "json", "--print-timeout", f"{max(0.1, round(run_timeout, 1)):g}s"])
+        if disable_slash_commands:
+            cmd.append("--disable-slash-commands")
+        if clean_files and MEDIA_DIR and os.path.isdir(MEDIA_DIR):
+            cmd.extend(["--add-dir", MEDIA_DIR])
+        if json_schema:
+            cmd.extend(["--json-schema", json_schema])
+        if conversation_id:
+            cmd.extend(["--conversation", conversation_id])
+        cmd.extend(["-p", full_prompt])
+        return cmd
 
-    env = os.environ.copy()
-    env["HOME"] = "/root"
+    def _cleanup_partial(partial_stdout: str) -> None:
+        """Remove the ephemeral conversation of a run that did not finish."""
+        if not effective_ephemeral or not partial_stdout:
+            return
+        _, _, partial_extra = _parse_cli_json_output(partial_stdout)
+        if partial_extra.get("conversation_id"):
+            _cleanup_ephemeral_conversation_sync(partial_extra["conversation_id"])
 
-    cwd = WORKSPACE if os.path.isdir(WORKSPACE) else "/root"
-    hard_timeout = timeout + 5 if timeout >= 10 else timeout
-
-    async with SEMAPHORE:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=cwd,
-            env=env,
+    no_slot_message = f"No free inference slot within {timeout} seconds"
+    try:
+        await asyncio.wait_for(SEMAPHORE.acquire(), timeout=timeout if queue_counts else None)
+    except TimeoutError as err:
+        raise TimeoutError(no_slot_message) from err
+    try:
+        run_timeout = timeout - (time.monotonic() - start_time) if queue_counts else float(timeout)
+        if run_timeout <= 0:
+            raise TimeoutError(no_slot_message)
+        returncode, raw_stdout, err_text = await _run_agy(
+            _build_cmd(run_timeout),
+            # agy stops itself at --print-timeout; long runs get a grace period to do so cleanly
+            run_timeout + 5 if run_timeout >= 10 else run_timeout,
+            f"agy process timed out after {timeout} seconds",
+            on_cancel=_cleanup_partial,
         )
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=hard_timeout)
-        except TimeoutError as err:
-            proc.kill()
-            await proc.wait()
-            raise TimeoutError(f"agy process timed out after {timeout} seconds") from err
+    except AgyTimeoutError as err:
+        await asyncio.to_thread(_cleanup_partial, err.stdout)
+        raise
+    finally:
+        SEMAPHORE.release()
 
-    elapsed = round(time.time() - start_time, 2)
-    raw_stdout = stdout.decode("utf-8", errors="replace").strip()
-    err_text = stderr.decode("utf-8", errors="replace").strip()
+    elapsed = round(time.monotonic() - start_time, 2)
 
-    if proc.returncode != 0:
-        if effective_ephemeral and raw_stdout:
-            _, _, err_extra = _parse_cli_json_output(raw_stdout)
-            err_cid = err_extra.get("conversation_id")
-            if err_cid:
-                await asyncio.to_thread(_cleanup_ephemeral_conversation_sync, err_cid)
+    if returncode != 0:
+        await asyncio.to_thread(_cleanup_partial, raw_stdout)
         combined_err = f"{err_text}\n{raw_stdout}".lower()
         if any(tok in combined_err for tok in ("timed out", "deadline exceeded", "print-timeout")):
             raise TimeoutError(f"agy process timed out after {timeout} seconds")
@@ -720,7 +832,11 @@ async def run_agy_inference(
             or ("trajectory" in combined_err and "not found" in combined_err)
         ):
             raise HttpClientError("404 Not Found", f"Conversation '{conversation_id}' not found")
-        raise RuntimeError(f"agy exited with code {proc.returncode}: {err_text or raw_stdout}")
+        raise RuntimeError(f"agy exited with code {returncode}: {err_text or raw_stdout}")
+
+    # agy still exits 0 when it had to deny a tool, so leave a trace in the app log
+    if "auto-denied" in err_text:
+        logger.warning("agy denied tools that needed approval (read_only=%s): %s", read_only, err_text[:500])
 
     response_text, usage_data, extra = _parse_cli_json_output(raw_stdout, expect_structured=bool(json_schema))
 
@@ -781,6 +897,7 @@ async def _run_async_and_emit(
     metadata: dict | None,
     ephemeral: bool = False,
     disable_slash_commands: bool = True,
+    read_only: bool = False,
 ) -> None:
     try:
         result = await run_agy_inference(
@@ -793,6 +910,8 @@ async def _run_async_and_emit(
             conversation_id=conversation_id,
             ephemeral=ephemeral,
             disable_slash_commands=disable_slash_commands,
+            read_only=read_only,
+            queue_counts=False,
         )
         event_payload = {**result, "request_id": request_id}
     except (HttpClientError, RuntimeError, TimeoutError, OSError, ValueError) as err:
@@ -822,7 +941,7 @@ async def _send_json(writer: asyncio.StreamWriter, status_line: str, payload: di
     await writer.drain()
 
 
-async def _read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, bytes] | None:
+async def _read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str], bytes] | None:
     try:
         line = await asyncio.wait_for(reader.readline(), timeout=HTTP_READ_TIMEOUT)
     except TimeoutError as err:
@@ -864,7 +983,7 @@ async def _read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, by
         )
 
     if content_length == 0:
-        return method, raw_path, b"{}"
+        return method, raw_path, headers, b"{}"
 
     try:
         body = await asyncio.wait_for(reader.readexactly(content_length), timeout=HTTP_READ_TIMEOUT)
@@ -873,7 +992,28 @@ async def _read_http_request(reader: asyncio.StreamReader) -> tuple[str, str, by
     except asyncio.IncompleteReadError as err:
         raise HttpClientError("400 Bad Request", "Incomplete request body received") from err
 
-    return method, raw_path, body
+    return method, raw_path, headers, body
+
+
+async def _wait_for_disconnect(reader: asyncio.StreamReader) -> None:
+    """Return once the client hangs up, ignoring anything it sends before that."""
+    try:
+        while await reader.read(4096):
+            pass
+    except OSError:
+        pass
+
+
+async def _run_while_connected(reader: asyncio.StreamReader, inference: asyncio.Task) -> dict | None:
+    """Await `inference`, cancelling it if the client disconnects first (returns None)."""
+    watcher = asyncio.create_task(_wait_for_disconnect(reader))
+    try:
+        await asyncio.wait({inference, watcher}, return_when=asyncio.FIRST_COMPLETED)
+        return inference.result() if inference.done() else None
+    finally:
+        watcher.cancel()
+        inference.cancel()
+        await asyncio.gather(watcher, inference, return_exceptions=True)
 
 
 class AgyApiServer:
@@ -886,7 +1026,7 @@ class AgyApiServer:
             parsed_req = await _read_http_request(reader)
             if parsed_req is None:
                 return
-            method, raw_path, body = parsed_req
+            method, raw_path, headers, body = parsed_req
             path, _, query_str = raw_path.partition("?")
             query_params = urllib.parse.parse_qs(query_str)
 
@@ -908,6 +1048,10 @@ class AgyApiServer:
                     },
                 )
                 return
+
+            # Every other route can run agy, so it needs the token when one is configured
+            if not _is_authorized(headers):
+                raise HttpClientError("401 Unauthorized", "Missing or invalid API token")
 
             # Route: Account quota usage (`agy usage --json`)
             if path == "/api/usage" and method == "GET":
@@ -1063,6 +1207,18 @@ class AgyApiServer:
                     )
                     return
 
+                # Files such as camera images can carry text aimed at the agent, so
+                # analysing them must not be able to change anything by default.
+                try:
+                    read_only = _parse_bool_flag(data.get("read_only"), default=bool(files))
+                except ValueError:
+                    await _send_json(
+                        writer,
+                        "400 Bad Request",
+                        {"status": "error", "message": "Invalid 'read_only': must be a boolean"},
+                    )
+                    return
+
                 raw_timeout = data.get("timeout")
                 try:
                     if raw_timeout is None or raw_timeout == "":
@@ -1089,7 +1245,15 @@ class AgyApiServer:
                     )
                     return
 
-                is_async = bool(data.get("async", False)) or bool(data.get("event_type"))
+                try:
+                    is_async = _parse_bool_flag(data.get("async"), default=False) or bool(data.get("event_type"))
+                except ValueError:
+                    await _send_json(
+                        writer,
+                        "400 Bad Request",
+                        {"status": "error", "message": "Invalid 'async': must be a boolean"},
+                    )
+                    return
                 if is_async:
                     event_type = str(data.get("event_type") or "agy_generate_complete").strip()
                     if not EVENT_TYPE_RE.match(event_type):
@@ -1122,6 +1286,7 @@ class AgyApiServer:
                             metadata=raw_meta,
                             ephemeral=ephemeral,
                             disable_slash_commands=disable_slash_commands,
+                            read_only=read_only,
                         )
                     )
                     BACKGROUND_TASKS.add(task)
@@ -1141,25 +1306,33 @@ class AgyApiServer:
                     return
 
                 logger.info(
-                    "Running inference (model=%s, effort=%s, files=%d, timeout=%ds, structured=%s, ephemeral=%s)...",
+                    "Running inference (model=%s, effort=%s, files=%d, timeout=%ds, structured=%s, ephemeral=%s, read_only=%s)...",
                     model,
                     effort,
                     len(files),
                     timeout,
                     bool(json_schema),
                     ephemeral,
+                    read_only,
                 )
-                result = await run_agy_inference(
-                    prompt,
-                    files,
-                    model,
-                    effort,
-                    timeout,
-                    json_schema=json_schema,
-                    conversation_id=conversation_id,
-                    ephemeral=ephemeral,
-                    disable_slash_commands=disable_slash_commands,
+                inference = asyncio.create_task(
+                    run_agy_inference(
+                        prompt,
+                        files,
+                        model,
+                        effort,
+                        timeout,
+                        json_schema=json_schema,
+                        conversation_id=conversation_id,
+                        ephemeral=ephemeral,
+                        disable_slash_commands=disable_slash_commands,
+                        read_only=read_only,
+                    )
                 )
+                result = await _run_while_connected(reader, inference)
+                if result is None:
+                    logger.info("Client disconnected; inference stopped (model=%s)", model)
+                    return
                 logger.info(
                     "Inference completed in %.2fs (model=%s)",
                     result["duration_seconds"],
@@ -1227,11 +1400,14 @@ async def main() -> None:
         PORT,
     )
     logger.info(
-        "Antigravity API bridge listening on port %d (model: %s, timeout: %ds, ephemeral: %s)...",
+        "Antigravity API bridge listening on port %d (model: %s, timeout: %ds, ephemeral: %s, "
+        "permission mode: %s, token: %s)...",
         PORT,
         DEFAULT_MODEL,
         DEFAULT_TIMEOUT,
         DEFAULT_EPHEMERAL,
+        PERMISSION_MODE,
+        "required" if API_TOKEN else "not set",
     )
     async with server:
         await server.serve_forever()
