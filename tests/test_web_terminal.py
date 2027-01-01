@@ -59,7 +59,7 @@ class TestWebTerminal(unittest.TestCase):
     def test_gate_adds_the_sign_in_bar_to_the_page(self) -> None:
         conf = (ROOTFS / "etc" / "antigravity" / "nginx.conf").read_text(encoding="utf-8")
         self.assertIn('proxy_set_header Accept-Encoding "";', conf)
-        self.assertIn('<script src="terminal.js"></script></body>', conf)
+        self.assertIn('<script src="terminal.js"></script></head>', conf)
         self.assertIn("alias /etc/antigravity/terminal.js;", conf)
         self.assertIn('name="viewport"', conf)
 
@@ -67,7 +67,7 @@ class TestWebTerminal(unittest.TestCase):
     def test_sign_in_link_is_rejoined_at_any_width(self) -> None:
         url = _sign_in_url()
         rule = "─" * 30
-        for width in (40, 43, 80, 102, 124, 500):
+        for width in (20, 38, 40, 43, 80, 102, 124, 500):
             pieces = [url[i:i + width] for i in range(0, len(url), width)]
             with self.subTest(screen="agy", width=width):
                 lines = ["Open the URL below in your browser:", rule, *pieces, rule, "", "paste it below:"]
@@ -80,13 +80,17 @@ class TestWebTerminal(unittest.TestCase):
     def test_sign_in_bar_ignores_incomplete_and_foreign_links(self) -> None:
         newest = _sign_in_url(state="n" * 43)
         self.assertEqual(_find_sign_in_url([_sign_in_url(), "", "token exchange failed", newest, ""]), newest)
+        pieces = [newest[i:i + 43] for i in range(0, len(newest), 43)]
+        self.assertEqual(_find_sign_in_url([*pieces, ""]), newest)
         for lines in (
             [],
+            pieces[:-1],
+            [*pieces[:-1], " Antigravity CLI | 0:agy*      1.12.0 | 17:43"],
             ["root@antigravity:/homeassistant# "],
             [_sign_in_url()[:200], ""],
-            [_sign_in_url(redirect="https%3A%2F%2Fevil.example%2Foauth-callback")],
-            [_sign_in_url(redirect="https%3A%2F%2Fantigravity.google.evil.example%2F")],
-            [_sign_in_url().replace("accounts.google.com/", "accounts.google.com.evil.example/")],
+            [_sign_in_url(redirect="https%3A%2F%2Fevil.example%2Foauth-callback"), ""],
+            [_sign_in_url(redirect="https%3A%2F%2Fantigravity.google.evil.example%2F"), ""],
+            [_sign_in_url().replace("accounts.google.com/", "accounts.google.com.evil.example/"), ""],
         ):
             with self.subTest(lines):
                 self.assertIsNone(_find_sign_in_url(lines))

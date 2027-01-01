@@ -7,8 +7,8 @@
 (function () {
   "use strict";
 
-  const LINK_START = "https://accounts.google.com/o/oauth2/";
   const URL_CHARS = /^[\w\-.~:/?#[\]@!$&'()*+,;=%]+$/;
+  const BLANK_OR_RULE = /^[\s─━]*$/;
 
   // Only Antigravity's own sign-in: the terminal can show text from anywhere.
   function isSignInUrl(text) {
@@ -17,6 +17,7 @@
       const redirect = new URL(url.searchParams.get("redirect_uri"));
       return (
         url.origin === "https://accounts.google.com" &&
+        url.pathname.startsWith("/o/oauth2/") &&
         redirect.origin === "https://antigravity.google" &&
         Boolean(url.searchParams.get("code_challenge")) &&
         Boolean(url.searchParams.get("state"))
@@ -29,15 +30,15 @@
   // Returns the last complete sign-in link in the given screen lines, or null.
   function findSignInUrl(lines) {
     for (let first = lines.length - 1; first >= 0; first--) {
-      const start = lines[first].indexOf(LINK_START);
+      const start = lines[first].indexOf("https://");
       if (start === -1) continue;
       let url = lines[first].slice(start).trimEnd();
-      for (let next = first + 1; next < lines.length; next++) {
-        const piece = lines[next].trim();
-        if (!URL_CHARS.test(piece)) break;
-        url += piece;
-      }
-      if (URL_CHARS.test(url) && isSignInUrl(url)) return url;
+      let next = first + 1;
+      while (next < lines.length && URL_CHARS.test(lines[next].trim())) url += lines[next++].trim();
+      // Both sign-in screens leave a gap after the link. Without one, the end of the
+      // link may be scrolled out of view, below the screen or behind the tmux status bar.
+      const ended = next < lines.length && BLANK_OR_RULE.test(lines[next]);
+      if (ended && URL_CHARS.test(url) && isSignInUrl(url)) return url;
     }
     return null;
   }
@@ -49,6 +50,17 @@
 
   let signInUrl = null;
   let finishedUrl = null;
+
+  // ttyd silently drops input while disconnected and does not expose its connection.
+  // This script loads before ttyd's, so it can keep track of the socket ttyd opens.
+  let socket = null;
+  window.WebSocket = class extends window.WebSocket {
+    constructor(...args) {
+      super(...args);
+      socket = this;
+    }
+  };
+  const isConnected = () => Boolean(window.term && socket && socket.readyState === WebSocket.OPEN);
 
   // ttyd opens links by creating an empty window and then pointing it at the address.
   // The Home Assistant apps for iOS and macOS refuse empty windows, so wait for the address.
@@ -90,7 +102,9 @@
         background: #38bdf8; color: #0b1220; font: inherit; font-weight: 600; text-decoration: none;
         cursor: pointer; }
       #sign-in-bar input { flex: 1; min-width: 0; padding: 10px; border: 1px solid #94a3b8;
-        border-radius: 6px; background: #fff; color: #0b1220; font: inherit; }`;
+        border-radius: 6px; background: #fff; color: #0b1220; font: inherit; }
+      #sign-in-bar [role=status] { flex-basis: 100%; }
+      #sign-in-bar [role=status]:empty { display: none; }`;
     document.head.append(style);
 
     const bar = document.createElement("div");
@@ -103,7 +117,8 @@
           autocapitalize="off" autocorrect="off" spellcheck="false" required>
         <button>Send</button>
       </form>
-      <button type="button" aria-label="Close" title="Close">&times;</button>`;
+      <button type="button" aria-label="Close" title="Close">&times;</button>
+      <span role="status"></span>`;
     document.body.append(bar);
 
     // A used link stays in the scrollback. Without this, the bar would stay too, and
@@ -116,10 +131,17 @@
     bar.querySelector("[aria-label=Close]").addEventListener("click", finish);
 
     const input = bar.querySelector("input");
+    const status = bar.querySelector("[role=status]");
     bar.querySelector("form").addEventListener("submit", (event) => {
       event.preventDefault();
       const code = input.value.replace(/\s/g, "");
-      if (!code || !window.term) return;
+      if (!code) return;
+      if (!isConnected()) {
+        status.textContent =
+          "The terminal is disconnected. Click it and press Enter to reconnect, then send the code again.";
+        return;
+      }
+      status.textContent = "";
       input.value = "";
       window.term.paste(code);
       // Separate from the paste, or agy's sign-in screen can take Enter as part of it
@@ -129,18 +151,20 @@
     return bar;
   }
 
-  const bar = createBar();
-  const link = bar.querySelector("a");
-  let misses = 0;
+  document.addEventListener("DOMContentLoaded", () => {
+    const bar = createBar();
+    const link = bar.querySelector("a");
+    let misses = 0;
 
-  setInterval(() => {
-    const found = findSignInUrl(screenLines());
-    // Ignore a single miss, which can be a half-drawn screen
-    misses = found ? 0 : misses + 1;
-    if (!found && misses < 2) return;
-    if (found === signInUrl) return;
-    signInUrl = found;
-    if (found) link.href = found;
-    bar.hidden = !found || found === finishedUrl;
-  }, 500);
+    setInterval(() => {
+      const found = findSignInUrl(screenLines());
+      // Ignore a single miss, which can be a half-drawn screen
+      misses = found ? 0 : misses + 1;
+      if (!found && misses < 2) return;
+      if (found === signInUrl) return;
+      signInUrl = found;
+      if (found) link.href = found;
+      bar.hidden = !found || found === finishedUrl;
+    }, 500);
+  });
 })();
