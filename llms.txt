@@ -1,6 +1,6 @@
 # Google Antigravity (Gemini AI) — Home Assistant App (`ha-antigravity-app`)
 
-> Always-on Home Assistant App (Add-on) running Google Antigravity CLI (`agy`) on Debian 13 (`trixie`, `amd64` + `aarch64`) with S6-overlay v3 supervision, Remote Control daemon (`agy-remote`), Ingress web terminal (`ttyd` in a persistent `tmux` session behind an Ingress-only `nginx` gate on `:8099`, with live account quota display), Home Assistant native MCP (`/api/mcp`), and a local async REST API bridge (`agy-api` on `:8120`).
+> Always-on Home Assistant App (Add-on) running Google Antigravity CLI (`agy`) on Debian 13 (`trixie`, `amd64` + `aarch64`) with S6-overlay v3 supervision, Remote Control daemon (`agy-remote`), Ingress web terminal (`ttyd` in a persistent `tmux` session behind an Ingress-only `nginx` gate on `:8099`, with a Google sign-in bar and live account quota display), Home Assistant native MCP (`/api/mcp`), and a local async REST API bridge (`agy-api` on `:8120`).
 
 ## Canonical Docs & Files
 

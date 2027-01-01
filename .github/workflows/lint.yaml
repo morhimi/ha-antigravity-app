@@ -242,6 +242,11 @@ jobs:
             exit 1
           fi
 
+          # 1a. Verify the gate adds the sign-in bar to ttyd's page
+          docker exec antigravity-smoke curl -fsS --compressed http://127.0.0.1:8099/ > "${cache_dir}/page.html"
+          grep -q '<script src="terminal.js"></script></head>' "${cache_dir}/page.html"
+          docker exec antigravity-smoke curl -fsS http://127.0.0.1:8099/terminal.js | grep -q 'findSignInUrl'
+
           # 1b. Verify agy-api REST endpoint reflects default_timeout=180, auth=true, and version
           curl -fsS http://127.0.0.1:8120/health | jq -e '
             .status == "ok"
